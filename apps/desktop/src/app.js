@@ -19,7 +19,9 @@ const refreshWorkspaceButton = document.getElementById("refresh-workspace");
 const runDoctorButton = document.getElementById("run-doctor");
 const runButton = document.getElementById("run-button");
 const briefInput = document.getElementById("brief-input");
+const briefMeter = document.getElementById("brief-meter");
 const feed = document.getElementById("feed");
+const clearFeedButton = document.getElementById("clear-feed");
 const statusBadge = document.getElementById("status-badge");
 const viewContent = document.getElementById("view-content");
 const viewTitle = document.getElementById("view-title");
@@ -30,10 +32,14 @@ const sidebarSessions = document.getElementById("sidebar-sessions");
 const inspectorProviders = document.getElementById("inspector-providers");
 const inspectorWorkflows = document.getElementById("inspector-workflows");
 const inspectorMemory = document.getElementById("inspector-memory");
+const currentRoute = document.getElementById("current-route");
+const dryRunCard = document.getElementById("dry-run-card");
+const routeButtons = Array.from(document.querySelectorAll(".route-card"));
 
 let snapshot = null;
 let currentView = "home";
 let sessionHistory = loadSessionHistory();
+let isRunning = false;
 const desktopApi = window.softwareFactoryDesktop;
 
 function loadSessionHistory() {
@@ -74,14 +80,52 @@ function createElement(tag, className, text) {
 function appendFeed(kind, title, body) {
   const article = createElement("article", `feed-card ${kind}`);
   article.appendChild(createElement("h3", "", title));
-  const pre = createElement("pre", "", typeof body === "string" ? body : JSON.stringify(body, null, 2));
-  article.appendChild(pre);
+  appendFeedBody(article, body);
   feed.prepend(article);
+}
+
+function appendFeedBody(article, body) {
+  if (!body || typeof body !== "object") {
+    article.appendChild(createElement("pre", "", typeof body === "string" ? body : String(body)));
+    return;
+  }
+
+  const summary = summarizeFeedObject(body);
+  if (summary.length > 0) {
+    const summaryGrid = createElement("div", "feed-summary");
+    summary.forEach(([label, value]) => {
+      const item = createElement("div", "feed-summary-item");
+      item.appendChild(createElement("span", "", label));
+      item.appendChild(createElement("strong", "", value));
+      summaryGrid.appendChild(item);
+    });
+    article.appendChild(summaryGrid);
+  }
+
+  const details = createElement("details", "feed-details");
+  details.appendChild(createElement("summary", "", "Ver JSON completo"));
+  details.appendChild(createElement("pre", "", JSON.stringify(body, null, 2)));
+  article.appendChild(details);
+}
+
+function summarizeFeedObject(body) {
+  const entries = [];
+  if (body.workflowName) entries.push(["workflow", String(body.workflowName)]);
+  if (body.stage) entries.push(["stage", String(body.stage)]);
+  if (body.provider) entries.push(["provider", String(body.provider)]);
+  if (body.model !== undefined) entries.push(["model", body.model ? String(body.model) : "auto"]);
+  if (body.runId) entries.push(["run", String(body.runId)]);
+  if (body.promptPath) entries.push(["prompt", String(body.promptPath)]);
+  if (body.responsePath) entries.push(["response", String(body.responsePath)]);
+  if (body.execution?.status) entries.push(["status", String(body.execution.status)]);
+  if (body.providerReady !== undefined) entries.push(["ready", body.providerReady ? "sim" : "nao"]);
+  return entries.slice(0, 8);
 }
 
 function setStatus(label, kind) {
   statusBadge.textContent = label;
   statusBadge.className = `meta-chip ${kind}`;
+  updateComposerChrome();
 }
 
 function parseSkillInput(value) {
@@ -120,6 +164,57 @@ function getComposerState() {
     focusSkills: parseSkillInput(skillsInput.value),
     brief: briefInput.value,
   };
+}
+
+function stageLabel(stage) {
+  if (stage === "full-run") return "Build";
+  if (stage === "prd") return "Plan";
+  if (stage === "techspec") return "Tech Spec";
+  if (stage === "tasks") return "Tasks";
+  if (stage === "review") return "Review";
+  return "Autonomy";
+}
+
+function getStageDescription(stage) {
+  if (stage === "full-run") return "implementacao e qualidade em uma rodada";
+  if (stage === "prd") return "clareza de produto antes de codar";
+  if (stage === "techspec") return "contratos e arquitetura";
+  if (stage === "tasks") return "tarefas pequenas e executaveis";
+  if (stage === "review") return "risco, regressao e lacunas";
+  return "memoria, handoff e proximo ciclo";
+}
+
+function updateComposerChrome() {
+  if (!providerSelect || !stageSelect || !runButton) return;
+
+  const model = modelSelect.value || "auto";
+  const workflow = workflowInput.value.trim() || "auto";
+  const mode = dryRunInput.checked ? "dry-run" : "live";
+  currentRoute.textContent = `${stageLabel(stageSelect.value)} · ${squadSelect.value || "squad"} · ${providerSelect.value || "provider"} · ${model} · workflow ${workflow} · ${mode}`;
+  currentRoute.dataset.mode = mode;
+  dryRunCard.classList.toggle("active", dryRunInput.checked);
+  routeButtons.forEach((button) => {
+    button.classList.toggle("active", button.dataset.stage === stageSelect.value);
+  });
+  briefMeter.textContent = `${briefInput.value.trim().length} caracteres`;
+  runButton.disabled = isRunning;
+  runButton.textContent = isRunning
+    ? "Executando..."
+    : dryRunInput.checked
+      ? "Validar preview"
+      : `Rodar ${stageLabel(stageSelect.value)}`;
+}
+
+function setStage(stage) {
+  stageSelect.value = stage;
+  appendFeed("system", "Rota selecionada", `${stageLabel(stage)}: ${getStageDescription(stage)}.`);
+  updateComposerChrome();
+  void persistComposerState();
+}
+
+function setRunning(nextRunning) {
+  isRunning = nextRunning;
+  updateComposerChrome();
 }
 
 async function persistComposerState() {
@@ -171,6 +266,7 @@ function setComposerFromRun(run) {
   skillsInput.value = Array.isArray(run.focusSkills) ? run.focusSkills.join(", ") : "";
   dryRunInput.checked = Boolean(run.dryRun);
   briefInput.value = typeof run.brief === "string" ? run.brief : "";
+  updateComposerChrome();
   void persistComposerState();
 }
 
@@ -496,6 +592,7 @@ function renderModels() {
   });
   const savedModel = snapshot.session?.model || "";
   modelSelect.value = Array.from(modelSelect.options).some((option) => option.value === savedModel) ? savedModel : "";
+  updateComposerChrome();
 }
 
 function applySnapshot(nextSnapshot) {
@@ -515,6 +612,7 @@ function applySnapshot(nextSnapshot) {
   skillsInput.value = Array.isArray(nextSnapshot.session?.focusSkills) ? nextSnapshot.session.focusSkills.join(", ") : "";
   dryRunInput.checked = Boolean(nextSnapshot.session?.dryRun);
   briefInput.value = nextSnapshot.session?.brief || "";
+  updateComposerChrome();
   renderSidebar();
   renderInspector();
   renderView();
@@ -541,15 +639,30 @@ navButtons.forEach((button) => {
   });
 });
 
-providerSelect.addEventListener("change", () => { renderModels(); void persistComposerState(); renderInspector(); });
-squadSelect.addEventListener("change", () => { void persistComposerState(); });
-modelSelect.addEventListener("change", () => { void persistComposerState(); });
-stageSelect.addEventListener("change", () => { void persistComposerState(); });
-effortSelect.addEventListener("change", () => { void persistComposerState(); });
-workflowInput.addEventListener("input", () => { void persistComposerState(); });
+routeButtons.forEach((button) => {
+  button.addEventListener("click", () => setStage(button.dataset.stage));
+});
+
+clearFeedButton.addEventListener("click", () => {
+  feed.innerHTML = "";
+  appendFeed("system", "Thread limpa", "A sessao e o workspace foram preservados.");
+});
+
+providerSelect.addEventListener("change", () => { renderModels(); void persistComposerState(); renderInspector(); updateComposerChrome(); });
+squadSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
+modelSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
+stageSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
+effortSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
+workflowInput.addEventListener("input", () => { void persistComposerState(); updateComposerChrome(); });
 skillsInput.addEventListener("input", () => { void persistComposerState(); });
-dryRunInput.addEventListener("change", () => { void persistComposerState(); });
-briefInput.addEventListener("input", () => { void persistComposerState(); });
+dryRunInput.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
+briefInput.addEventListener("input", () => { void persistComposerState(); updateComposerChrome(); });
+briefInput.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    runButton.click();
+  }
+});
 
 chooseFolderButton.addEventListener("click", async () => {
   await refreshSnapshot(() => window.softwareFactoryDesktop.chooseFolder());
@@ -597,6 +710,7 @@ runButton.addEventListener("click", async () => {
     return;
   }
 
+  setRunning(true);
   setStatus("running", "active");
   appendFeed("user", workflowInput.value || "execução", brief);
 
@@ -641,6 +755,8 @@ runButton.addEventListener("click", async () => {
   } catch (error) {
     appendFeed("error", "Execução falhou", error instanceof Error ? error.message : String(error));
     setStatus("error", "error");
+  } finally {
+    setRunning(false);
   }
 });
 

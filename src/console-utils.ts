@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import type { WorkflowExecutionState } from "../packages/core/src/index.js";
-import { loadSoftwareFactoryConfig } from "./config.js";
+import { resolveSoftwareFactoryStateDir } from "./config.js";
 import { SOFTWARE_FACTORY_BUNDLE } from "./generated/software-factory-bundle.js";
 import { listAvailableSquads, loadSoftwareFactoryContext } from "./squad-loader.js";
 import { loadWorkflowArtifactSnapshot } from "./workflow-context.js";
@@ -86,8 +86,8 @@ function inferCurrentStage(snapshot: Awaited<ReturnType<typeof loadWorkflowArtif
 }
 
 export async function listWorkflowSummaries(workspaceDir: string): Promise<WorkflowSummary[]> {
-  const config = await loadSoftwareFactoryConfig(workspaceDir);
-  const workflowsDir = path.join(workspaceDir, config.outputDir, "workflows");
+  const stateDir = await resolveSoftwareFactoryStateDir(workspaceDir);
+  const workflowsDir = path.join(stateDir, "workflows");
 
   try {
     const entries = await fs.readdir(workflowsDir, { withFileTypes: true });
@@ -98,7 +98,7 @@ export async function listWorkflowSummaries(workspaceDir: string): Promise<Workf
         const workflowDir = path.join(workflowsDir, workflowName);
         const stats = await fs.stat(workflowDir);
         const snapshot = await loadWorkflowArtifactSnapshot(
-          getWorkflowPaths(path.join(workspaceDir, config.outputDir), workflowName, "console-view"),
+          getWorkflowPaths(stateDir, workflowName, "console-view"),
         );
         const execution = await readExecutionState(path.join(workflowDir, "state.json"));
 
@@ -116,8 +116,8 @@ export async function listWorkflowSummaries(workspaceDir: string): Promise<Workf
 }
 
 export async function listRecentRuns(workspaceDir: string, limit = 10): Promise<RecentRunSummary[]> {
-  const config = await loadSoftwareFactoryConfig(workspaceDir);
-  const runsDir = path.join(workspaceDir, config.outputDir, "runs");
+  const stateDir = await resolveSoftwareFactoryStateDir(workspaceDir);
+  const runsDir = path.join(stateDir, "runs");
 
   try {
     const entries = await fs.readdir(runsDir, { withFileTypes: true });

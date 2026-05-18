@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { loadEnvironment, loadSoftwareFactoryConfig } from "../config.js";
+import { loadEnvironment, resolveSoftwareFactoryConfig } from "../config.js";
 import { DEFAULT_CONFIG } from "../default-config.js";
 import { ensureDir, timestampForRun, writeText } from "../fs-utils.js";
 import { resolveModelForProvider } from "../model-utils.js";
@@ -31,13 +31,13 @@ export async function runSoftwareFactoryCommand(options: {
   model?: string;
   provider: ProviderName;
   dryRun: boolean;
+  persistDryRun?: boolean;
   focusSkills?: string[];
 }) {
   await loadEnvironment(options.workspaceDir);
 
-  const config = await loadSoftwareFactoryConfig(options.workspaceDir);
+  const { config, stateDir } = await resolveSoftwareFactoryConfig(options.workspaceDir);
   const squad = loadSoftwareFactoryContext(options.workspaceDir, options.squad);
-  const stateDir = path.join(options.workspaceDir, config.outputDir);
   const runId = timestampForRun();
   const stage = options.stage || options.mode;
   const effort = options.effort || config.defaultEffort;
@@ -46,10 +46,13 @@ export async function runSoftwareFactoryCommand(options: {
   const workflowPaths = getWorkflowPaths(stateDir, workflowName, runId);
   const runDir = path.join(stateDir, "runs", runId);
   const currentDir = path.join(stateDir, "runs", "current");
+  const shouldPersistRun = !options.dryRun || Boolean(options.persistDryRun);
 
-  await ensureDir(runDir);
-  await ensureDir(currentDir);
-  await initializeWorkflow(workflowPaths, options.brief);
+  if (shouldPersistRun) {
+    await ensureDir(runDir);
+    await ensureDir(currentDir);
+    await initializeWorkflow(workflowPaths, options.brief);
+  }
 
   const squadPacket = getStageSquadPacket(stage, {
     workspaceDir: options.workspaceDir,
@@ -77,9 +80,11 @@ export async function runSoftwareFactoryCommand(options: {
   );
   const promptText = `# System\n\n${prompt.system}\n\n# User\n\n${prompt.user}\n`;
 
-  await writeText(path.join(runDir, "brief.md"), `${options.brief.trim()}\n`);
-  await writeText(path.join(runDir, "prompt.md"), promptText);
-  await writeText(path.join(currentDir, "prompt.md"), promptText);
+  if (shouldPersistRun) {
+    await writeText(path.join(runDir, "brief.md"), `${options.brief.trim()}\n`);
+    await writeText(path.join(runDir, "prompt.md"), promptText);
+    await writeText(path.join(currentDir, "prompt.md"), promptText);
+  }
 
   const plannedExecution = createWorkflowExecutionState({
     runId,
@@ -94,29 +99,33 @@ export async function runSoftwareFactoryCommand(options: {
     taskMemoryExcerpt: workflowSnapshot.taskMemory,
     steps: squadPacket.executionPlan,
   });
-  await writeExecutionState(workflowPaths, plannedExecution, runDir, currentDir);
+  if (shouldPersistRun) {
+    await writeExecutionState(workflowPaths, plannedExecution, runDir, currentDir);
+  }
 
-  await writeText(
-    path.join(runDir, "meta.json"),
-    `${JSON.stringify(
-      {
-        runId,
-        squad: squad.code,
-        workflowName,
-        mode: options.mode,
-        stage,
-        effort,
-        model: model || null,
-        provider: options.provider,
-        focusSkills: options.focusSkills || [],
-        workspaceDir: options.workspaceDir,
-        requestedSquad: options.squad || null,
-        execution: plannedExecution,
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  if (shouldPersistRun) {
+    await writeText(
+      path.join(runDir, "meta.json"),
+      `${JSON.stringify(
+        {
+          runId,
+          squad: squad.code,
+          workflowName,
+          mode: options.mode,
+          stage,
+          effort,
+          model: model || null,
+          provider: options.provider,
+          focusSkills: options.focusSkills || [],
+          workspaceDir: options.workspaceDir,
+          requestedSquad: options.squad || null,
+          execution: plannedExecution,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  }
 
   if (options.dryRun) {
     return {
@@ -126,8 +135,9 @@ export async function runSoftwareFactoryCommand(options: {
       stage,
       effort,
       model: model || null,
-      runDir,
-      promptPath: path.join(runDir, "prompt.md"),
+      runDir: shouldPersistRun ? runDir : null,
+      promptPath: shouldPersistRun ? path.join(runDir, "prompt.md") : null,
+      promptText: shouldPersistRun ? null : promptText,
       responsePath: null,
       execution: plannedExecution,
     };
@@ -164,7 +174,7 @@ export async function runSoftwareFactoryCommand(options: {
       status: "completed",
       sharedMemoryExcerpt: workflowSnapshot.sharedMemory,
       taskMemoryExcerpt: workflowSnapshot.taskMemory,
-      steps: squadPacket.executionPlan.map((step) => ({ ...step, status: "completed" })),
+      steps: squadPacket.executionPlan,
     });
     await writeExecutionState(workflowPaths, completedExecution, runDir, currentDir);
 
@@ -180,6 +190,7 @@ export async function runSoftwareFactoryCommand(options: {
       responsePath: path.join(runDir, "response.md"),
       configName: config.name || DEFAULT_CONFIG.name,
       execution: completedExecution,
+      executionMode: "composite-provider-run",
     };
   } catch (error) {
     const failedExecution = createWorkflowExecutionState({
@@ -193,7 +204,7 @@ export async function runSoftwareFactoryCommand(options: {
       status: "failed",
       sharedMemoryExcerpt: workflowSnapshot.sharedMemory,
       taskMemoryExcerpt: workflowSnapshot.taskMemory,
-      steps: squadPacket.executionPlan.map((step) => ({ ...step, status: "failed" })),
+      steps: squadPacket.executionPlan,
     });
     await writeExecutionState(workflowPaths, failedExecution, runDir, currentDir);
     throw error;

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { loadEnvironment } from "../config.js";
+import { loadEnvironment, resolveSoftwareFactoryStateDir } from "../config.js";
 import { ensureDir, writeText } from "../fs-utils.js";
 import { resolveModelForProvider } from "../model-utils.js";
 import { createProvider } from "../provider-factory.js";
@@ -36,7 +36,7 @@ export async function runVideoPlanCommand(options: {
     : path.isAbsolute(options.inputPath)
     ? options.inputPath
     : path.join(options.workspaceDir, options.inputPath);
-  const stateDir = path.join(options.workspaceDir, ".software-factory");
+  const stateDir = await resolveSoftwareFactoryStateDir(options.workspaceDir);
   const workflowDir = path.join(stateDir, "workflows", options.workflowName);
   const preparedSource = await prepareVideoSource({
     workflowDir,

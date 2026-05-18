@@ -1,6 +1,4 @@
-import path from "node:path";
-
-import { loadEnvironment, loadSoftwareFactoryConfig } from "../config.js";
+import { loadEnvironment, resolveSoftwareFactoryConfig } from "../config.js";
 import { resolveModelForProvider } from "../model-utils.js";
 import { PROVIDER_COMMAND_TEMPLATES, PROVIDER_REGISTRY, listProviderNames } from "../provider-registry.js";
 import { buildFallbackOrder, detectBinary } from "../provider-utils.js";
@@ -20,10 +18,11 @@ function isApiProviderReady(provider: string) {
 export async function runProvidersCommand(workspaceDir: string) {
   await loadEnvironment(workspaceDir);
 
-  const config = await loadSoftwareFactoryConfig(workspaceDir);
+  const { config, configPath, stateDir } = await resolveSoftwareFactoryConfig(workspaceDir);
 
   return {
     workspaceDir,
+    stateDir,
     defaultProvider: config.defaultProvider,
     defaultEffort: config.defaultEffort,
     providers: listProviderNames().map((provider) => {
@@ -56,6 +55,6 @@ export async function runProvidersCommand(workspaceDir: string) {
         })),
       };
     }),
-    configPath: path.join(workspaceDir, config.outputDir, "software-factory.config.json"),
+    configPath,
   };
 }

@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Box, render, Static, Text, useApp, useInput } from "ink";
 import TextInput from "ink-text-input";
 
-import { loadSoftwareFactoryConfig } from "../config.js";
+import { loadSoftwareFactoryConfig, resolveSoftwareFactoryStateDir } from "../config.js";
 import {
   extractWorkspaceSquadSkills,
   listAvailableSquadSummaries,
@@ -526,8 +526,7 @@ function formatModelList(provider: ProviderName, choices: string[], currentModel
 }
 
 async function getSessionFilePath(workspaceDir: string) {
-  const config = await loadSoftwareFactoryConfig(workspaceDir);
-  return path.join(workspaceDir, config.outputDir, "console-session.json");
+  return path.join(await resolveSoftwareFactoryStateDir(workspaceDir), "console-session.json");
 }
 
 async function loadPersistedState(workspaceDir: string): Promise<PersistedSessionState | null> {
@@ -613,6 +612,23 @@ function toneColor(tone?: "default" | "success" | "warning" | "muted" | "accent"
   return "cyanBright" as const;
 }
 
+function toneBorderColor(tone?: "default" | "success" | "warning" | "muted" | "accent") {
+  if (tone === "success") return "green" as const;
+  if (tone === "warning") return "yellow" as const;
+  if (tone === "muted") return "gray" as const;
+  if (tone === "accent") return "magenta" as const;
+  return "cyan" as const;
+}
+
+function makeProgressBar(completed: number, total: number, width = 24) {
+  if (total <= 0) {
+    return "-".repeat(width);
+  }
+
+  const filled = Math.max(0, Math.min(width, Math.round((completed / total) * width)));
+  return `${"=".repeat(filled)}${".".repeat(width - filled)}`;
+}
+
 function Panel(props: {
   title: string;
   subtitle?: string;
@@ -622,7 +638,7 @@ function Panel(props: {
   tone?: "default" | "success" | "warning" | "muted" | "accent";
 }) {
   return (
-    <Box flexDirection="column" width={props.width} flexGrow={props.flexGrow} borderStyle="round" borderColor="gray" paddingX={1} paddingY={0}>
+    <Box flexDirection="column" width={props.width} flexGrow={props.flexGrow} borderStyle="round" borderColor={toneBorderColor(props.tone)} paddingX={1} paddingY={0}>
       <Box justifyContent="space-between">
         <Text bold color={toneColor(props.tone)}>{props.title}</Text>
         {props.subtitle ? <Text color="gray">{props.subtitle}</Text> : null}
@@ -634,11 +650,67 @@ function Panel(props: {
   );
 }
 
-function StatusChip(props: { label: string; value: string; tone?: "default" | "success" | "warning" | "muted" }) {
+function StatusChip(props: { label: string; value: string; tone?: "default" | "success" | "warning" | "muted" | "accent" }) {
   return (
     <Text color={toneColor(props.tone)}>
       ● <Text color="gray">{props.label}</Text> <Text color="white">{props.value}</Text>
     </Text>
+  );
+}
+
+function WorkspacePulse(props: {
+  workspaceDir: string;
+  session: SessionState;
+  providersData: Awaited<ReturnType<typeof runProvidersCommand>> | null;
+  workflows: Awaited<ReturnType<typeof listWorkflowSummaries>>;
+  recentRuns: Awaited<ReturnType<typeof listRecentRuns>>;
+  skills: string[];
+}) {
+  const readyProviders = props.providersData?.providers.filter((provider) => provider.ready).length || 0;
+  const workflowLabel = props.session.workflowName || "auto";
+  const skillLabel = props.session.focusSkills.length > 0
+    ? `${props.session.focusSkills.length} focus`
+    : `${props.skills.length} squad`;
+
+  return (
+    <Panel title="Workbench" subtitle={path.basename(props.workspaceDir)} tone="muted">
+      <Box flexDirection="column">
+        <Text color="gray">Rota visivel antes de executar. Ajuste com slash commands ou use atalhos.</Text>
+        <Box marginTop={1} flexDirection="row" gap={2} flexWrap="wrap">
+          <StatusChip label="squad" value={props.session.squad} tone="accent" />
+          <StatusChip label="workflow" value={workflowLabel} tone="muted" />
+          <StatusChip label="stage" value={props.session.stage} tone={getTrackTone(resolveTrack(props.session))} />
+          <StatusChip label="skills" value={skillLabel} tone="muted" />
+        </Box>
+        <Text color="gray">{readyProviders} providers prontos · {props.workflows.length} workflows · {props.recentRuns.length} runs recentes</Text>
+      </Box>
+    </Panel>
+  );
+}
+
+function QuickActionDeck(props: { track: ConsoleTrack; squad: string }) {
+  const actions = [
+    ["build", "/build <brief>", "implementar ponta a ponta"],
+    ["plan", "/plan <brief>", "gerar PRD/rota primeiro"],
+    ["review", "/review <brief>", "avaliar riscos e regressao"],
+    ["autonomy", "/autonomy <brief>", "consolidar proximo ciclo"],
+  ] as const;
+
+  return (
+    <Panel title="Acoes rapidas" subtitle="copie o padrao mental" tone="accent">
+      <Box flexDirection="column">
+        {actions.map(([track, command, description]) => (
+          <Text key={track}>
+            <Text color={props.track === track ? "magentaBright" : "cyan"}>{props.track === track ? "* " : "  "}{command}</Text>
+            <Text color="gray">  {description}</Text>
+          </Text>
+        ))}
+        <Box marginTop={1} flexDirection="column">
+          <Text color="gray">Exemplo para {props.squad}:</Text>
+          <Text color="gray">{getPromptRecipes(props.track, props.squad)[0]}</Text>
+        </Box>
+      </Box>
+    </Panel>
   );
 }
 
@@ -831,6 +903,7 @@ function RunMonitorView(props: { execution: Awaited<ReturnType<typeof listRecent
   const completed = props.execution.steps.filter((s) => s.status === "completed").length;
   const total = props.execution.steps.length;
   const progress = total > 0 ? Math.round((completed / total) * 100) : 0;
+  const progressBar = makeProgressBar(completed, total);
 
   return (
     <Panel title="Run" subtitle={`${props.execution.workflowName}`} tone={props.execution.status === "failed" ? "warning" : props.execution.status === "completed" ? "success" : "accent"}>
@@ -847,11 +920,10 @@ function RunMonitorView(props: { execution: Awaited<ReturnType<typeof listRecent
       </Box>
       <Box marginTop={1} flexDirection="row">
         <Text color="gray">[</Text>
-        <Text color="green">{completed}</Text>
-        <Text color="gray">/</Text>
-        <Text>{total}</Text>
+        <Text color="green">{progressBar}</Text>
         <Text color="gray">]</Text>
         <Text color="cyan"> {progress}%</Text>
+        <Text color="gray"> {completed}/{total}</Text>
         {props.busy ? <Text color="greenBright" bold> ●</Text> : null}
       </Box>
       <Box marginTop={1} flexDirection="column">
@@ -1455,9 +1527,11 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     );
   }
 
+  const surfaceWidth = Math.max(72, Math.min(118, (output.columns || 100) - 2));
+
   return (
     <Box flexDirection="column" alignItems="center">
-      <Box width={100} flexDirection="column">
+      <Box width={surfaceWidth} flexDirection="column">
         <Box alignItems="center" justifyContent="center" marginTop={1} marginBottom={1} flexDirection="column">
           <Text color="white" bold>SquadsCli</Text>
           <Text color="gray">{path.basename(workspaceDir)} · {session.squad}</Text>
@@ -1470,15 +1544,28 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
           <StatusChip label="mode" value={session.dryRun ? "dry-run" : "live"} tone={session.dryRun ? "warning" : "success"} />
         </Box>
 
-        <Panel title="Prompt" subtitle={busy ? "running" : "ready"} tone="default">
-          <Text color="gray">Tela principal minima. Abra comandos, sessao ou run monitor so quando precisar.</Text>
+        <WorkspacePulse
+          workspaceDir={workspaceDir}
+          session={session}
+          providersData={providersData}
+          workflows={workflows}
+          recentRuns={recentRuns}
+          skills={skills}
+        />
+
+        <Box marginTop={1}>
+        <Panel title="Prompt" subtitle={busy ? "running" : session.dryRun ? "preview" : "live"} tone={session.dryRun ? "warning" : "default"}>
+          <Text color="gray">Digite o brief direto para executar. Use /plan, /build, /review ou /autonomy se quiser forcar a rota.</Text>
           <Box marginTop={1} borderStyle="round" borderColor={busy ? "yellow" : "magenta"} paddingX={1} flexDirection="column">
             <Text color="gray">{session.squad} · {session.provider} · {formatCurrentModel(session, modelsData)} · {formatTrackLabel(track)}</Text>
             <TextInput value={inputValue} onChange={setInputValue} onSubmit={() => { void submit(); }} placeholder="Descreva a tarefa ou digite /provider list, /model list, /help" />
           </Box>
           {inputValue.trim().startsWith("/") ? <SuggestionList suggestions={suggestions} /> : null}
-          {!inputValue.trim() && !busy ? <Text color="gray">Ex.: melhorar a UX da console e validar tudo antes de publicar</Text> : null}
+          {!inputValue.trim() && !busy ? <Text color="gray">Enter executa · Ctrl+G comandos · Ctrl+Y sessao · Ctrl+R run monitor</Text> : null}
         </Panel>
+        </Box>
+
+        {overlay === "none" && !busy ? <Box marginTop={1}><QuickActionDeck track={track} squad={session.squad} /></Box> : null}
 
         {overlay === "commands" ? <Box marginTop={1}><CommandsOverlay session={session} /></Box> : null}
         {overlay === "session" ? <Box marginTop={1}><SessionOverlay session={session} squads={availableSquads} providersData={providersData} modelsData={modelsData} /></Box> : null}

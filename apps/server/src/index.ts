@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { URL } from "node:url";
 import path from "node:path";
 
-import { resolveEffort, resolveProvider } from "../../../src/config.js";
+import { resolveEffort, resolveProvider, resolveSoftwareFactoryStateDir } from "../../../src/config.js";
 import { runModelsCommand } from "../../../src/commands/models.js";
 import { runProvidersCommand } from "../../../src/commands/providers.js";
 import { runSoftwareFactoryCommand } from "../../../src/commands/run.js";
@@ -43,8 +43,8 @@ function resolveWorkspaceDir(value: unknown) {
   return path.resolve(typeof value === "string" && value.trim() ? value : process.cwd());
 }
 
-function getStateDir(workspaceDir: string) {
-  return path.join(workspaceDir, ".software-factory");
+async function getStateDir(workspaceDir: string) {
+  return await resolveSoftwareFactoryStateDir(workspaceDir);
 }
 
 async function exists(filePath: string) {
@@ -62,8 +62,33 @@ function stageToMode(stage: RunStage): RunMode {
   return "full-run";
 }
 
+function toRunMode(value: unknown): RunMode {
+  const mode = String(value || "full-run");
+  if (mode === "full-run" || mode === "review" || mode === "autonomy") {
+    return mode;
+  }
+
+  throw new Error(`Mode invalido: ${mode}`);
+}
+
 function isRunStage(value: unknown): value is RunStage {
   return ["full-run", "prd", "techspec", "tasks", "review", "autonomy"].includes(String(value));
+}
+
+function optionalRunStage(value: unknown): RunStage | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (isRunStage(value)) {
+    return value;
+  }
+
+  throw new Error(`Stage invalido: ${String(value)}`);
+}
+
+function optionalSquad(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 async function inferCurrentStage(snapshot: Awaited<ReturnType<typeof loadWorkflowArtifactSnapshot>>): Promise<RunStage> {
@@ -75,7 +100,8 @@ async function inferCurrentStage(snapshot: Awaited<ReturnType<typeof loadWorkflo
 }
 
 async function listWorkflows(workspaceDir: string): Promise<WorkflowState[]> {
-  const rootDir = path.join(getStateDir(workspaceDir), "workflows");
+  const stateDir = await getStateDir(workspaceDir);
+  const rootDir = path.join(stateDir, "workflows");
 
   try {
     const entries = await fs.readdir(rootDir, { withFileTypes: true });
@@ -85,7 +111,7 @@ async function listWorkflows(workspaceDir: string): Promise<WorkflowState[]> {
       workflowDirs.map(async (workflowName) => {
         const workflowDir = path.join(rootDir, workflowName);
         const currentRunDir = path.join(workflowDir, "runs", "server-view");
-        const paths = getWorkflowPaths(getStateDir(workspaceDir), workflowName, "server-view");
+        const paths = getWorkflowPaths(stateDir, workflowName, "server-view");
         const snapshot = await loadWorkflowArtifactSnapshot(paths);
         const artifacts: ArtifactRef[] = [
           { type: "brief", path: paths.briefPath, exists: await exists(paths.briefPath) },
@@ -112,7 +138,7 @@ async function listWorkflows(workspaceDir: string): Promise<WorkflowState[]> {
 }
 
 async function getWorkflowDetails(workspaceDir: string, workflowName: string) {
-  const stateDir = getStateDir(workspaceDir);
+  const stateDir = await getStateDir(workspaceDir);
   const paths = getWorkflowPaths(stateDir, workflowName, "server-view");
   const snapshot = await loadWorkflowArtifactSnapshot(paths);
   const workflowDir = path.join(stateDir, "workflows", workflowName);
@@ -179,7 +205,7 @@ async function route(request: http.IncomingMessage, response: http.ServerRespons
     if (method === "GET" && url.pathname === "/models") {
       const workspaceDir = resolveWorkspaceDir(url.searchParams.get("workspaceDir"));
       const provider = url.searchParams.get("provider");
-    const result = await runModelsCommand(workspaceDir, provider ? resolveProvider(provider) : undefined);
+      const result = await runModelsCommand(workspaceDir, provider ? resolveProvider(provider) : undefined);
       return json(response, 200, result as JsonRecord);
     }
 
@@ -188,9 +214,12 @@ async function route(request: http.IncomingMessage, response: http.ServerRespons
       const stage = isRunStage(body.stage) ? body.stage : "full-run";
       const workspaceDir = resolveWorkspaceDir(body.workspaceDir);
       const workflowName = typeof body.name === "string" && body.name.trim() ? body.name : (typeof body.brief === "string" ? body.brief : "workflow");
-      const paths = getWorkflowPaths(getStateDir(workspaceDir), workflowName, "server-view");
+      const paths = getWorkflowPaths(await getStateDir(workspaceDir), workflowName, "server-view");
       const workflowSnapshot = await loadWorkflowArtifactSnapshot(paths);
-      const squadPacket = getStageSquadPacket(stage);
+      const squadPacket = getStageSquadPacket(stage, {
+        workspaceDir,
+        squadCode: optionalSquad(body.squad),
+      });
       const chunks = retrieveStageContext({
         stage,
         brief: typeof body.brief === "string" ? body.brief : "",
@@ -236,10 +265,11 @@ async function route(request: http.IncomingMessage, response: http.ServerRespons
 
       const result = await runSoftwareFactoryCommand({
         name: typeof body.name === "string" ? body.name : undefined,
+        squad: optionalSquad(body.squad),
         brief: body.brief,
         workspaceDir: resolveWorkspaceDir(body.workspaceDir),
-        mode: (typeof body.mode === "string" ? body.mode : "full-run") as "full-run" | "review" | "autonomy",
-        stage: typeof body.stage === "string" ? (body.stage as any) : undefined,
+        mode: toRunMode(body.mode),
+        stage: optionalRunStage(body.stage),
         effort: resolveEffort(typeof body.effort === "string" ? body.effort : undefined),
         model: typeof body.model === "string" ? body.model : undefined,
         provider: resolveProvider(typeof body.provider === "string" ? body.provider : undefined),
@@ -264,6 +294,7 @@ async function route(request: http.IncomingMessage, response: http.ServerRespons
 
       const result = await runSoftwareFactoryCommand({
         name: typeof body.name === "string" ? body.name : undefined,
+        squad: optionalSquad(body.squad),
         brief: body.brief,
         workspaceDir: resolveWorkspaceDir(body.workspaceDir),
         mode: stageToMode(stage),
@@ -292,6 +323,7 @@ async function route(request: http.IncomingMessage, response: http.ServerRespons
 
       const result = await runSoftwareFactoryCommand({
         name: typeof body.name === "string" ? body.name : undefined,
+        squad: optionalSquad(body.squad),
         brief: body.brief,
         workspaceDir: resolveWorkspaceDir(body.workspaceDir),
         mode: stageToMode(stage),

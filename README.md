@@ -461,6 +461,14 @@ software-factory create-tasks --name onboarding --brief "Quebrar onboarding em t
 software-factory run --name onboarding --brief "Executar fluxo completo do onboarding" --provider codex --model gpt-5.4 --effort lite
 ```
 
+Preview sem gravar artifacts:
+
+```bash
+software-factory run --name onboarding --brief "Executar fluxo completo do onboarding" --dry-run
+```
+
+Se quiser salvar o preview para auditoria, use `--persist-dry-run`. Respostas de providers agora precisam conter as seções obrigatórias do stage (`PRD`, `Tech Spec`, `Task Breakdown`, etc.); saída incompleta falha em vez de gravar artifacts ambíguos.
+
 ### Review
 
 ```bash
@@ -600,17 +608,31 @@ npm run check
 
 ## Publicação
 
-Publicar o próprio pacote e atualizar o repositório:
+Por padrão, `publish` faz apenas preview e não inicializa git, commita, cria repo, faz push ou publica pacote:
 
 ```bash
 software-factory publish --repo software-factory-cli --workspace .
 ```
 
+Para executar de verdade, confirme explicitamente. O push só acontece com working tree limpa:
+
+```bash
+software-factory publish --repo software-factory-cli --workspace . --yes
+```
+
+Para criar commit durante a publicação:
+
+```bash
+software-factory publish --repo software-factory-cli --workspace . --yes --commit --commit-message "chore: update software factory cli"
+```
+
+Por segurança, `--commit` usa `git add -u`. Adicione `--include-untracked` somente se quiser incluir arquivos novos no commit.
+
 Com GitHub Packages:
 
 ```bash
 set GITHUB_PACKAGES_TOKEN=seu_token
-software-factory publish --repo software-factory-cli --workspace . --github-packages
+software-factory publish --repo software-factory-cli --workspace . --yes --github-packages
 ```
 
 ## Status

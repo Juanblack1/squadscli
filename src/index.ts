@@ -38,7 +38,7 @@ Commands:
   squadscli serve
   squadscli mcp
   squadscli web
-  squadscli run --brief "..." [--squad code] [--name workflow] [--mode full-run|review|autonomy] [--provider ${listProviderNames().join("|")}] [--model model] [--skills skill-a,skill-b] [--effort lite|balanced|deep] [--workspace path] [--dry-run]
+  squadscli run --brief "..." [--squad code] [--name workflow] [--mode full-run|review|autonomy] [--provider ${listProviderNames().join("|")}] [--model model] [--skills skill-a,skill-b] [--effort lite|balanced|deep] [--workspace path] [--dry-run] [--persist-dry-run]
   squadscli create-prd --brief "..." [--squad code] [--name workflow] [--provider ${listProviderNames().join("|")}] [--model model] [--skills skill-a,skill-b]
   squadscli create-techspec --brief "..." [--squad code] [--name workflow] [--provider ${listProviderNames().join("|")}] [--model model] [--skills skill-a,skill-b]
   squadscli create-tasks --brief "..." [--squad code] [--name workflow] [--provider ${listProviderNames().join("|")}] [--model model] [--skills skill-a,skill-b]
@@ -51,7 +51,7 @@ Commands:
   squadscli models [--provider ${listProviderNames().join("|")}] [--workspace path]
   squadscli generate-image --prompt "..." --output path [--aspect-ratio 16:9]
   squadscli doctor [--workspace path] [--provider ${listProviderNames().join("|")}]
-  squadscli publish [--owner login] [--repo nome-do-repo] [--github-packages] [--github-packages-token-env VAR]
+  squadscli publish [--owner login] [--repo nome-do-repo] [--yes] [--commit] [--commit-message msg] [--include-untracked] [--github-packages] [--github-packages-token-env VAR]
 `);
 }
 
@@ -237,6 +237,7 @@ async function main() {
         skills: { type: "string" },
         workspace: { type: "string" },
         "dry-run": { type: "boolean" },
+        "persist-dry-run": { type: "boolean" },
       },
       allowPositionals: false,
     });
@@ -268,6 +269,7 @@ async function main() {
       model: values.model,
       provider,
       dryRun: Boolean(values["dry-run"]),
+      persistDryRun: Boolean(values["persist-dry-run"]),
       focusSkills: parseSkillSelection(values.skills),
     });
 
@@ -570,6 +572,10 @@ async function main() {
                 owner: { type: "string" },
                 repo: { type: "string" },
                 workspace: { type: "string" },
+                yes: { type: "boolean" },
+                commit: { type: "boolean" },
+                "commit-message": { type: "string" },
+                "include-untracked": { type: "boolean" },
                 "github-packages": { type: "boolean" },
                 "github-packages-token-env": { type: "string" },
             },
@@ -584,6 +590,10 @@ async function main() {
         "CLI instalavel em PT-BR para rodar squads com workflows por feature, providers OpenAI/OpenAI-compatible/OpenCode, UX Pencil-first, imagens via Gemini e rounds de review rastreaveis.",
       githubPackages: Boolean(values["github-packages"]),
       githubPackagesTokenEnv: values["github-packages-token-env"],
+      yes: Boolean(values.yes),
+      commit: Boolean(values.commit),
+      commitMessage: values["commit-message"],
+      includeUntracked: Boolean(values["include-untracked"]),
     });
 
     console.log(JSON.stringify(result, null, 2));

@@ -1,7 +1,4 @@
-import path from "node:path";
-
-import { loadEnvironment, loadSoftwareFactoryConfig, resolveProvider } from "../config.js";
-import { fileExists } from "../fs-utils.js";
+import { loadEnvironment, resolveProvider, resolveSoftwareFactoryConfig } from "../config.js";
 import { resolveModelForProvider } from "../model-utils.js";
 import { PROVIDER_COMMAND_TEMPLATES, PROVIDER_REGISTRY } from "../provider-registry.js";
 import { buildFallbackOrder, detectBinary } from "../provider-utils.js";
@@ -9,9 +6,8 @@ import { buildFallbackOrder, detectBinary } from "../provider-utils.js";
 export async function runDoctorCommand(workspaceDir: string, preferredProvider?: string) {
   await loadEnvironment(workspaceDir);
 
-  const config = await loadSoftwareFactoryConfig(workspaceDir);
+  const { config, configPath, hasConfig, stateDir } = await resolveSoftwareFactoryConfig(workspaceDir);
   const provider = resolveProvider(preferredProvider, config.defaultProvider);
-  const configPath = path.join(workspaceDir, config.outputDir, "software-factory.config.json");
   const profile = PROVIDER_REGISTRY[provider];
   const commandTemplateKey = `${provider.toUpperCase().replaceAll("-", "_")}_COMMAND_TEMPLATE`;
   const commandTemplate = profile.kind === "cli" ? process.env[commandTemplateKey] || PROVIDER_COMMAND_TEMPLATES[provider] || null : null;
@@ -29,10 +25,11 @@ export async function runDoctorCommand(workspaceDir: string, preferredProvider?:
 
   const checks = {
     workspaceDir,
+    stateDir,
     provider,
     providerKind: profile.kind,
     configPath,
-    hasConfig: await fileExists(configPath),
+    hasConfig,
     hasOpenAiKey: Boolean(process.env.OPENAI_API_KEY),
     hasOpenAiCompatibleKey: Boolean(process.env.OPENAI_COMPATIBLE_API_KEY),
     hasOpenAiCompatibleBaseUrl: Boolean(process.env.OPENAI_COMPATIBLE_BASE_URL),

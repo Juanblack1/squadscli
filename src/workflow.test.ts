@@ -46,6 +46,15 @@ describe("workflow helpers", () => {
     expect(taskFile).toContain("endpoint /api/orders");
   });
 
+  it("rejects task artifacts without task blocks", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "sf-workflow-invalid-"));
+    tempDirs.push(root);
+    const paths = getWorkflowPaths(path.join(root, ".software-factory"), "invalid-tasks", "run-1");
+    const response = `# Tasks\n\n## Task Breakdown\n\nSem tasks estruturadas.`;
+
+    await expect(writeWorkflowArtifacts(paths, response, "tasks", "run-1")).rejects.toThrow("Task Breakdown precisa conter");
+  });
+
   it("writes review issue files from pipe-based findings", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "sf-review-"));
     tempDirs.push(root);

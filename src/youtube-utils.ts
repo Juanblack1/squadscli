@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 
 import { google } from "googleapis";
 
+import { resolveSoftwareFactoryStateDir } from "./config.js";
 import { ensureDir } from "./fs-utils.js";
 
 const YOUTUBE_SCOPES = [
@@ -85,13 +86,17 @@ function cleanNullableString(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-export function getYouTubePaths(workspaceDir: string): YouTubePaths {
-  const rootDir = path.join(workspaceDir, ".software-factory", "youtube");
+export function getYouTubePaths(workspaceDir: string, stateDir = path.join(workspaceDir, ".software-factory")): YouTubePaths {
+  const rootDir = path.join(stateDir, "youtube");
   return {
     rootDir,
     clientPath: path.join(rootDir, "oauth-client.json"),
     tokenPath: path.join(rootDir, "oauth-tokens.json"),
   };
+}
+
+async function resolveYouTubePaths(workspaceDir: string) {
+  return getYouTubePaths(workspaceDir, await resolveSoftwareFactoryStateDir(workspaceDir));
 }
 
 export function normalizeYouTubePrivacyStatus(value: string | undefined) {
@@ -138,7 +143,7 @@ export async function resolveYouTubeClientConfig(options: {
   clientSecret?: string;
   port?: number;
 }) {
-  const paths = getYouTubePaths(options.workspaceDir);
+  const paths = await resolveYouTubePaths(options.workspaceDir);
   const stored = await readStoredClientConfig(paths);
   const redirectPort = options.port || stored?.redirectPort || Number(process.env.YOUTUBE_OAUTH_PORT || 8787);
   const clientId = options.clientId || process.env.YOUTUBE_CLIENT_ID || stored?.clientId;
@@ -159,14 +164,14 @@ export async function resolveYouTubeClientConfig(options: {
 }
 
 async function persistYouTubeClientConfig(workspaceDir: string, config: YouTubeClientConfig) {
-  const paths = getYouTubePaths(workspaceDir);
+  const paths = await resolveYouTubePaths(workspaceDir);
   await ensureDir(paths.rootDir);
   await fs.writeFile(paths.clientPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   return paths.clientPath;
 }
 
 async function persistYouTubeTokenConfig(workspaceDir: string, tokenConfig: YouTubeTokenConfig) {
-  const paths = getYouTubePaths(workspaceDir);
+  const paths = await resolveYouTubePaths(workspaceDir);
   await ensureDir(paths.rootDir);
   await fs.writeFile(paths.tokenPath, `${JSON.stringify(tokenConfig, null, 2)}\n`, "utf8");
   return paths.tokenPath;
@@ -264,7 +269,7 @@ export async function runYouTubeAuthFlow(options: {
 
   const code = await waitForOAuthCode(config.redirectPort, options.timeoutMs || 180000);
   const tokenResponse = await oauth2Client.getToken(code);
-  const previousTokens = await readStoredTokenConfig(getYouTubePaths(options.workspaceDir));
+  const previousTokens = await readStoredTokenConfig(await resolveYouTubePaths(options.workspaceDir));
   const tokenConfig: YouTubeTokenConfig = {
     access_token: cleanNullableString(tokenResponse.tokens.access_token),
     refresh_token: cleanNullableString(tokenResponse.tokens.refresh_token) || previousTokens?.refresh_token || null,
@@ -302,7 +307,7 @@ async function createAuthorizedYouTubeClient(options: {
 }) {
   const config = await resolveYouTubeClientConfig(options);
   const oauth2Client = createOAuthClient(config);
-  const storedTokens = await readStoredTokenConfig(getYouTubePaths(options.workspaceDir));
+  const storedTokens = await readStoredTokenConfig(await resolveYouTubePaths(options.workspaceDir));
   const refreshToken = options.refreshToken || process.env.YOUTUBE_REFRESH_TOKEN || storedTokens?.refresh_token;
 
   if (!refreshToken) {

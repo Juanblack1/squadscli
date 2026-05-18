@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { loadEnvironment } from "../config.js";
+import { loadEnvironment, resolveSoftwareFactoryStateDir } from "../config.js";
 import { ensureDir, writeText } from "../fs-utils.js";
 import { resolveModelForProvider } from "../model-utils.js";
 import { createProvider } from "../provider-factory.js";
@@ -47,7 +47,7 @@ export async function runVideoShortsCommand(options: {
         ? options.transcriptPath
         : path.join(options.workspaceDir, options.transcriptPath))
     : undefined;
-  const stateDir = path.join(options.workspaceDir, ".software-factory");
+  const stateDir = await resolveSoftwareFactoryStateDir(options.workspaceDir);
   const workflowDir = path.join(stateDir, "workflows", options.workflowName);
   const shortsPaths = getVideoShortsPaths(workflowDir, options.editor);
   if (!Number.isFinite(options.count) || options.count <= 0) {
