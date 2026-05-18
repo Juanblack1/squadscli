@@ -30,6 +30,8 @@ Este projeto transforma o runtime de squads em um sistema operacional de entrega
 
 - `squadscli`
 - listagem de squads disponíveis: `squadscli squads`
+- criação de squad mínimo: `squadscli squad create meu-squad "Meu Squad"`
+- inspeção visual de squad: `squadscli squad show software-factory`
 - modo REPL estilo terminal com estado de sessão: `squadscli console`
 - launcher desktop visual: `squadscli desktop`
 
@@ -326,18 +328,22 @@ Abra a interface moderna de terminal:
 software-factory console
 ```
 
-O console agora abre uma TUI estilo CLI moderna com:
+O console agora abre uma TUI simples no estilo Claude/OpenCode:
 
-- painel de sessão fixo
-- switcher explícito de `provider` e `model`
-- feed central de atividade
-- input interativo com comandos curtos para troca de contexto
+- barra compacta de contexto no topo
+- conversa/resultado no meio
+- prompt fixo e claro na parte inferior
+- comandos curtos para trocar contexto sem sair da tela
 - histórico por setas
 - atalhos de terminal
 
 Troca rápida dentro do console:
 
 ```text
+/squad list
+/squad show
+/squad create growth-lab Growth Lab
+/squad next
 /provider list
 /provider next
 /provider claude
@@ -352,6 +358,22 @@ Fluxo mais simples de uso:
 2. Rode `/provider list` e troque o executor, se precisar
 3. Rode `/model list` e troque o modelo, se precisar
 4. Digite o brief e pressione Enter
+
+Gerenciar squads pela CLI:
+
+```bash
+software-factory squad list
+software-factory squad show software-factory
+software-factory squad create growth-lab "Growth Lab" --description "Squad para experimentos de produto" --skills "task-planning,code-review"
+```
+
+O `squad create` gera a estrutura mínima carregável:
+
+- `squads/<code>/squad.yaml`
+- `squads/<code>/squad-party.csv`
+- `squads/<code>/agents/lead.agent.md`
+- `squads/<code>/pipeline/pipeline.yaml`
+- `squads/<code>/_memory/memories.md`
 
 Ele mantém uma sessão persistida em `.software-factory/console-session.json` com:
 
@@ -370,6 +392,10 @@ Você pode digitar um brief direto para executar com o estado atual da sessão o
 /status
 /providers
 /models
+/squads
+/squad list
+/squad show
+/squad create growth-lab Growth Lab
 /workflows
 /history
 /skills

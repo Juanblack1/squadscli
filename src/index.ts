@@ -14,6 +14,13 @@ import { runModelsCommand } from "./commands/models.js";
 import { runPublishCommand } from "./commands/publish.js";
 import { runProvidersCommand } from "./commands/providers.js";
 import { runSoftwareFactoryCommand } from "./commands/run.js";
+import {
+  formatSquadDetailForTerminal,
+  formatSquadListForTerminal,
+  runCreateSquadCommand,
+  runListSquadsCommand,
+  runShowSquadCommand,
+} from "./commands/squad.js";
 import { runVideoPackageCommand } from "./commands/video-package.js";
 import { runVideoPlanCommand } from "./commands/video-plan.js";
 import { runVideoShortsCommand } from "./commands/video-shorts.js";
@@ -22,7 +29,6 @@ import { runYouTubeUploadCommand } from "./commands/youtube-upload.js";
 import { resolveEffort, resolveProvider } from "./config.js";
 import { parseSkillSelection } from "./console-utils.js";
 import { listProviderNames } from "./provider-registry.js";
-import { listAvailableSquads } from "./squad-loader.js";
 import type { RunMode, RunStage } from "./types.js";
 import { SUPPORTED_VIDEO_EDITORS } from "./video-utils.js";
 
@@ -34,7 +40,10 @@ Commands:
   squadscli init [--target path] [--force]
   squadscli console [--workspace path] [--squad code]
   squadscli desktop [--workspace path]
-  squadscli squads [--workspace path]
+  squadscli squads [--workspace path] [--json]
+  squadscli squad list [--workspace path] [--json]
+  squadscli squad show <code> [--workspace path] [--json]
+  squadscli squad create <code> <name> [--description text] [--skills a,b] [--icon text] [--workspace path]
   squadscli serve
   squadscli mcp
   squadscli web
@@ -171,13 +180,91 @@ async function main() {
       args: rest,
       options: {
         workspace: { type: "string" },
+        json: { type: "boolean" },
       },
       allowPositionals: false,
     });
 
-    const result = listAvailableSquads(path.resolve(values.workspace || process.cwd()));
-    console.log(JSON.stringify(result, null, 2));
+    const result = runListSquadsCommand(path.resolve(values.workspace || process.cwd()));
+    console.log(values.json ? JSON.stringify(result.squads, null, 2) : formatSquadListForTerminal(result.squads));
     return;
+  }
+
+  if (command === "squad") {
+    const [subcommand = "list", ...subArgs] = rest;
+    const action = subcommand.toLowerCase();
+
+    if (action === "list" || action === "ls") {
+      const { values } = parseArgs({
+        args: subArgs,
+        options: {
+          workspace: { type: "string" },
+          json: { type: "boolean" },
+        },
+        allowPositionals: false,
+      });
+      const result = runListSquadsCommand(path.resolve(values.workspace || process.cwd()));
+      console.log(values.json ? JSON.stringify(result.squads, null, 2) : formatSquadListForTerminal(result.squads));
+      return;
+    }
+
+    if (action === "show" || action === "view") {
+      const { values, positionals } = parseArgs({
+        args: subArgs,
+        options: {
+          code: { type: "string" },
+          workspace: { type: "string" },
+          json: { type: "boolean" },
+        },
+        allowPositionals: true,
+      });
+      const code = values.code || positionals[0];
+      if (!code) {
+        throw new Error("Informe o codigo do squad. Ex: squadscli squad show software-factory");
+      }
+      const result = runShowSquadCommand(path.resolve(values.workspace || process.cwd()), code);
+      console.log(values.json ? JSON.stringify(result, null, 2) : formatSquadDetailForTerminal(result));
+      return;
+    }
+
+    if (action === "create" || action === "new") {
+      const { values, positionals } = parseArgs({
+        args: subArgs,
+        options: {
+          code: { type: "string" },
+          name: { type: "string" },
+          description: { type: "string" },
+          icon: { type: "string" },
+          skills: { type: "string" },
+          workspace: { type: "string" },
+          force: { type: "boolean" },
+          json: { type: "boolean" },
+        },
+        allowPositionals: true,
+      });
+      const code = values.code || positionals[0];
+      const name = values.name || positionals.slice(1).join(" ");
+      if (!code || !name) {
+        throw new Error("Uso: squadscli squad create <code> <name> [--description text] [--skills a,b]");
+      }
+      const result = await runCreateSquadCommand({
+        workspaceDir: path.resolve(values.workspace || process.cwd()),
+        code,
+        name,
+        description: values.description,
+        icon: values.icon,
+        skills: parseSkillSelection(values.skills),
+        force: Boolean(values.force),
+      });
+      console.log(
+        values.json
+          ? JSON.stringify(result, null, 2)
+          : [`Squad criado: ${result.code}`, `path: ${result.path}`, "", "Next:", ...result.nextCommands.map((item) => `- ${item}`)].join("\n"),
+      );
+      return;
+    }
+
+    throw new Error(`Comando squad desconhecido: ${action}`);
   }
 
   if (command === "console") {

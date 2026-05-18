@@ -18,6 +18,12 @@ import { runDoctorCommand } from "./doctor.js";
 import { runModelsCommand } from "./models.js";
 import { runProvidersCommand } from "./providers.js";
 import { runSoftwareFactoryCommand } from "./run.js";
+import {
+  formatSquadDetailForTerminal,
+  formatSquadListForTerminal,
+  runCreateSquadCommand,
+  runShowSquadCommand,
+} from "./squad.js";
 import type { EffortLevel, ProviderName, RunMode, RunStage } from "../types.js";
 
 type SessionState = {
@@ -76,7 +82,8 @@ const MODE_VALUES: RunMode[] = ["full-run", "review", "autonomy"];
 const STAGE_VALUES: RunStage[] = ["full-run", "prd", "techspec", "tasks", "review", "autonomy"];
 const PANEL_ORDER: SidePanel[] = ["squads", "providers", "workflows", "runs", "skills"];
 const HELP_TEXT = [
-  "/squad list | /squad next | /squad 2 | /squad software-factory",
+  "/squad list | /squad show | /squad create meu-squad Nome do Squad",
+  "/squad next | /squad prev | /squad 2 | /squad software-factory",
   "/help ou /commands abre a tela de comandos",
   "/status ou /session abre a tela de sessao",
   "/dashboard ou /run abre o monitor de execucao",
@@ -98,6 +105,8 @@ const COMMAND_SUGGESTIONS: CommandSuggestion[] = [
   { command: "/provider list", description: "lista providers e mostra como trocar" },
   { command: "/model list", description: "lista modelos do provider atual" },
   { command: "/squad next", description: "troca rapidamente para o proximo squad" },
+  { command: "/squad show", description: "mostra o squad atual com agentes e pipeline" },
+  { command: "/squad create", description: "cria um squad minimo no workspace" },
   { command: "/squad list", description: "lista os squads disponiveis com indice" },
   { command: "/provider claude", description: "troca o provider da sessao" },
   { command: "/workflow auto", description: "usa workflow automatico para a proxima execucao" },
@@ -233,6 +242,25 @@ function resolveSquadInput(inputValue: string, currentSquad: string, availableSq
   }
 
   return { action: "invalid" as const };
+}
+
+function stripWrappingQuotes(value: string) {
+  return value.trim().replace(/^['"]|['"]$/g, "");
+}
+
+function titleFromCode(code: string) {
+  return code
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
+}
+
+function parseSquadCreateArgs(argText: string) {
+  const [rawCode = "", ...nameParts] = argText.trim().split(/\s+/);
+  const code = rawCode.trim();
+  const name = stripWrappingQuotes(nameParts.join(" ")) || titleFromCode(code);
+  return { code, name };
 }
 
 function messageGlyph(kind: MessageKind) {
@@ -863,6 +891,81 @@ function LatestMessageCard(props: { message: ConsoleMessage | null }) {
   );
 }
 
+function EmptyConversation(props: { session: SessionState }) {
+  return (
+    <Box flexDirection="column" marginTop={1} marginBottom={1}>
+      <Text color="gray">Digite no prompt abaixo. A rota atual fica na barra de contexto.</Text>
+      <Text color="gray">Comandos uteis: <Text color="cyan">/help</Text> <Text color="cyan">/provider list</Text> <Text color="cyan">/model list</Text> <Text color="cyan">/plan &lt;brief&gt;</Text> <Text color="cyan">/build &lt;brief&gt;</Text></Text>
+      <Text color="gray">Sessao: <Text color="white">{props.session.squad}</Text> · <Text color="white">{props.session.provider}</Text> · <Text color="white">{props.session.model || "auto"}</Text></Text>
+    </Box>
+  );
+}
+
+function ChatMessageView(props: { message: ConsoleMessage }) {
+  const marker = props.message.kind === "user"
+    ? ">"
+    : props.message.kind === "result"
+      ? "✓"
+      : props.message.kind === "error"
+        ? "!"
+        : "•";
+  const color = props.message.kind === "user"
+    ? "cyanBright"
+    : props.message.kind === "result"
+      ? "greenBright"
+      : props.message.kind === "error"
+        ? "redBright"
+        : "gray";
+
+  return (
+    <Box flexDirection="column" marginBottom={1}>
+      <Text color={color}>
+        {marker} <Text bold>{props.message.title}</Text> <Text color="gray">{formatClock(props.message.createdAt)}</Text>
+      </Text>
+      <Text color={props.message.kind === "error" ? "red" : "gray"}>{truncateLines(props.message.body, props.message.kind === "result" ? 8 : 5)}</Text>
+    </Box>
+  );
+}
+
+function ConversationView(props: { messages: ConsoleMessage[]; session: SessionState }) {
+  const visible = props.messages.slice(-7);
+
+  if (visible.length === 0) {
+    return <EmptyConversation session={props.session} />;
+  }
+
+  return (
+    <Box flexDirection="column" marginTop={1} marginBottom={1}>
+      {visible.map((message) => <ChatMessageView key={message.id} message={message} />)}
+    </Box>
+  );
+}
+
+function ContextBar(props: {
+  session: SessionState;
+  track: ConsoleTrack;
+  model: string;
+  providerReady: boolean;
+  busy: boolean;
+}) {
+  return (
+    <Box flexDirection="column" marginBottom={1}>
+      <Text>
+        <Text color={props.busy ? "yellowBright" : "greenBright"}>{props.busy ? "running" : "ready"}</Text>
+        <Text color="gray">  squad </Text><Text color="white">{props.session.squad}</Text>
+        <Text color="gray">  provider </Text><Text color={props.providerReady ? "white" : "yellowBright"}>{props.session.provider}</Text>
+        <Text color="gray">  model </Text><Text color="white">{props.model}</Text>
+      </Text>
+      <Text>
+        <Text color="gray">stage </Text><Text color="white">{props.session.stage}</Text>
+        <Text color="gray">  track </Text><Text color="white">{formatTrackLabel(props.track)}</Text>
+        <Text color="gray">  mode </Text><Text color={props.session.dryRun ? "yellowBright" : "greenBright"}>{props.session.dryRun ? "dry-run" : "live"}</Text>
+        <Text color="gray">  workflow </Text><Text color="white">{props.session.workflowName || "auto"}</Text>
+      </Text>
+    </Box>
+  );
+}
+
 function stepStatusGlyph(status: "planned" | "completed" | "failed") {
   if (status === "completed") return "✓";
   if (status === "failed") return "x";
@@ -945,7 +1048,8 @@ function CommandsOverlay(props: { session: SessionState }) {
         {[
           "/provider list | /provider next | /provider claude",
           "/model list | /model next | /model sonnet | /model auto",
-          "/squad list | /squad next | /squad software-factory",
+          "/squad list | /squad show | /squad create meu-squad Nome",
+          "/squad next | /squad prev | /squad software-factory",
           "/build | /plan | /review | /autonomy",
           "/doctor | /history | /clear | /exit",
         ].map((line) => <Text key={line} color="gray">{line}</Text>)}
@@ -1062,8 +1166,9 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
   const [messages, setMessages] = useState<ConsoleMessage[]>([]);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
+  const [squadRevision, setSquadRevision] = useState(0);
   const nextId = useRef(1);
-  const availableSquads = useMemo(() => listAvailableSquadSummaries(workspaceDir), [workspaceDir]);
+  const availableSquads = useMemo(() => listAvailableSquadSummaries(workspaceDir), [squadRevision, workspaceDir]);
   const track = session ? resolveTrack(session) : "build";
   const suggestions = session ? getInputSuggestions(inputValue, session, availableSquads, providersData, modelsData) : [];
   const promptRecipes = session ? getPromptRecipes(track, session.squad) : [];
@@ -1187,10 +1292,43 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (command.name === "squad") {
+      const [squadAction = "", ...squadRestParts] = command.argText.trim().split(/\s+/);
+      const squadRest = squadRestParts.join(" ").trim();
+
+      if (!squadAction || squadAction === "list" || squadAction === "ls") {
+        appendMessage("system", "Squads", `${formatSquadListForTerminal(availableSquads, session.squad)}\n\nUse /squad show para ver agentes e pipeline. Use /squad create <code> <nome> para criar.`);
+        return;
+      }
+
+      if (squadAction === "show" || squadAction === "view" || squadAction === "current") {
+        const targetSquad = squadRest || session.squad;
+        const detail = runShowSquadCommand(workspaceDir, targetSquad);
+        appendMessage("system", `Squad ${detail.code}`, formatSquadDetailForTerminal(detail));
+        return;
+      }
+
+      if (squadAction === "create" || squadAction === "new") {
+        const { code, name } = parseSquadCreateArgs(squadRest);
+        if (!code) {
+          appendMessage("error", "Codigo obrigatorio", "Use /squad create meu-squad Nome do Squad.");
+          return;
+        }
+
+        const result = await runCreateSquadCommand({
+          workspaceDir,
+          code,
+          name,
+          description: `Squad ${name} criado pela console do SquadsCli.`,
+        });
+        setSquadRevision((current) => current + 1);
+        await updateSession((current) => ({ ...current, squad: result.code }), `Squad criado e selecionado: ${result.code}.\n\n${result.nextCommands.join("\n")}`);
+        return;
+      }
+
       const selection = resolveSquadInput(command.argText, session.squad, availableSquads);
 
       if (selection.action === "list") {
-        setOverlay("session");
+        appendMessage("system", "Squads", `${formatSquadListForTerminal(availableSquads, session.squad)}\n\nUse /squad <numero|codigo|next|prev>.`);
         return;
       }
 
@@ -1210,7 +1348,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (command.name === "squads") {
-      setOverlay("session");
+      appendMessage("system", "Squads", `${formatSquadListForTerminal(availableSquads, session.squad)}\n\nUse /squad show ou /squad create <code> <nome>.`);
       return;
     }
 
@@ -1528,54 +1666,40 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
   }
 
   const surfaceWidth = Math.max(72, Math.min(118, (output.columns || 100) - 2));
+  const currentModel = formatCurrentModel(session, modelsData);
+  const providerReady = Boolean(providersData?.providers.find((item) => item.provider === session.provider)?.ready);
 
   return (
     <Box flexDirection="column" alignItems="center">
       <Box width={surfaceWidth} flexDirection="column">
-        <Box alignItems="center" justifyContent="center" marginTop={1} marginBottom={1} flexDirection="column">
+        <Box marginTop={1} marginBottom={1} flexDirection="column">
           <Text color="white" bold>SquadsCli</Text>
-          <Text color="gray">{path.basename(workspaceDir)} · {session.squad}</Text>
+          <Text color="gray">{path.basename(workspaceDir)} · prompt abaixo, contexto acima</Text>
         </Box>
 
-        <Box justifyContent="center" marginBottom={1} gap={1} flexWrap="wrap">
-          <StatusChip label="provider" value={session.provider} tone={providersData?.providers.find((item) => item.provider === session.provider)?.ready ? "success" : "warning"} />
-          <StatusChip label="model" value={formatCurrentModel(session, modelsData)} tone="muted" />
-          <StatusChip label="track" value={formatTrackLabel(track)} tone={getTrackTone(track)} />
-          <StatusChip label="mode" value={session.dryRun ? "dry-run" : "live"} tone={session.dryRun ? "warning" : "success"} />
-        </Box>
+        <ContextBar session={session} track={track} model={currentModel} providerReady={providerReady} busy={busy} />
 
-        <WorkspacePulse
-          workspaceDir={workspaceDir}
-          session={session}
-          providersData={providersData}
-          workflows={workflows}
-          recentRuns={recentRuns}
-          skills={skills}
-        />
+        {overlay === "commands" ? <CommandsOverlay session={session} /> : null}
+        {overlay === "session" ? <SessionOverlay session={session} squads={availableSquads} providersData={providersData} modelsData={modelsData} /> : null}
+        {overlay === "run" ? <RunMonitorView execution={primaryExecution} busy={busy} /> : null}
+
+        {overlay === "none" ? <ConversationView messages={messages} session={session} /> : null}
+        {overlay === "none" && primaryExecution && (busy || primaryExecution.status === "running") ? <RunMonitorView execution={primaryExecution} busy={busy} /> : null}
 
         <Box marginTop={1}>
-        <Panel title="Prompt" subtitle={busy ? "running" : session.dryRun ? "preview" : "live"} tone={session.dryRun ? "warning" : "default"}>
-          <Text color="gray">Digite o brief direto para executar. Use /plan, /build, /review ou /autonomy se quiser forcar a rota.</Text>
-          <Box marginTop={1} borderStyle="round" borderColor={busy ? "yellow" : "magenta"} paddingX={1} flexDirection="column">
-            <Text color="gray">{session.squad} · {session.provider} · {formatCurrentModel(session, modelsData)} · {formatTrackLabel(track)}</Text>
-            <TextInput value={inputValue} onChange={setInputValue} onSubmit={() => { void submit(); }} placeholder="Descreva a tarefa ou digite /provider list, /model list, /help" />
-          </Box>
-          {inputValue.trim().startsWith("/") ? <SuggestionList suggestions={suggestions} /> : null}
-          {!inputValue.trim() && !busy ? <Text color="gray">Enter executa · Ctrl+G comandos · Ctrl+Y sessao · Ctrl+R run monitor</Text> : null}
-        </Panel>
+          <Panel title="Prompt" subtitle={busy ? "running" : session.dryRun ? "dry-run preview" : "live"} tone={session.dryRun ? "warning" : "default"}>
+            <Text color="gray">Digite o brief e pressione Enter. Slash commands ajustam a sessao sem sair da tela.</Text>
+            <Box marginTop={1} borderStyle="round" borderColor={busy ? "yellow" : "cyan"} paddingX={1} flexDirection="column">
+              <Text color="gray">{session.squad} / {session.provider} / {currentModel} / {formatTrackLabel(track)}</Text>
+              <TextInput value={inputValue} onChange={setInputValue} onSubmit={() => { void submit(); }} placeholder="Ex: crie um squad de produto | /squad list | /provider list | /help" />
+            </Box>
+            {inputValue.trim().startsWith("/") ? <SuggestionList suggestions={suggestions} /> : null}
+            {!inputValue.trim() && !busy ? <Text color="gray">Enter executa · /squad show visualiza · /squad create cria · Ctrl+G comandos · Esc fecha overlay</Text> : null}
+          </Panel>
         </Box>
 
-        {overlay === "none" && !busy ? <Box marginTop={1}><QuickActionDeck track={track} squad={session.squad} /></Box> : null}
-
-        {overlay === "commands" ? <Box marginTop={1}><CommandsOverlay session={session} /></Box> : null}
-        {overlay === "session" ? <Box marginTop={1}><SessionOverlay session={session} squads={availableSquads} providersData={providersData} modelsData={modelsData} /></Box> : null}
-        {overlay === "run" ? <Box marginTop={1}><RunMonitorView execution={primaryExecution} busy={busy} /></Box> : null}
-
-        {overlay === "none" && primaryExecution && (busy || primaryExecution.status === "running") ? <Box marginTop={1}><RunMonitorView execution={primaryExecution} busy={busy} /></Box> : null}
-        {overlay === "none" && (!(primaryExecution && (busy || primaryExecution.status === "running")) && latestMessage) ? <Box marginTop={1}><LatestMessageCard message={latestMessage} /></Box> : null}
-
-        <Box justifyContent="center" marginTop={1}>
-          <Text color="gray">ctrl+g commands   ctrl+y session   ctrl+r run   ctrl+j/k squad   ctrl+p provider   ctrl+o model   esc close</Text>
+        <Box marginTop={1}>
+          <Text color="gray">ctrl+g commands   ctrl+y session   ctrl+r run   ctrl+j/k squad   ctrl+p provider   ctrl+o model</Text>
         </Box>
       </Box>
     </Box>
