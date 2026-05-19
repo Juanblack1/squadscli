@@ -6,6 +6,10 @@ import { DEFAULT_CONFIG } from "./default-config.js";
 import { fileExists } from "./fs-utils.js";
 import type { ProviderName, SoftwareFactoryConfig } from "./types.js";
 
+export const PRIMARY_CONFIG_FILE = "squadscli.config.json";
+export const LEGACY_CONFIG_FILE = "software-factory.config.json";
+export const LEGACY_OUTPUT_DIR = ".software-factory";
+
 const configSchema = z.object({
   version: z.string(),
   name: z.string(),
@@ -25,16 +29,16 @@ export async function loadEnvironment(workspaceDir: string) {
   loadDotEnv({ path: path.join(workspaceDir, ".env"), override: false, quiet: true });
 }
 
-export async function loadSoftwareFactoryConfig(workspaceDir: string): Promise<SoftwareFactoryConfig> {
-  const primaryConfigPath = path.join(workspaceDir, DEFAULT_CONFIG.outputDir, "squadscli.config.json");
-  const legacyConfigPath = path.join(workspaceDir, ".software-factory", "software-factory.config.json");
-  const configPath = (await fileExists(primaryConfigPath)) ? primaryConfigPath : legacyConfigPath;
+export function getSoftwareFactoryConfigCandidates(workspaceDir: string) {
+  return [
+    path.join(workspaceDir, DEFAULT_CONFIG.outputDir, PRIMARY_CONFIG_FILE),
+    path.join(workspaceDir, LEGACY_OUTPUT_DIR, LEGACY_CONFIG_FILE),
+    path.join(workspaceDir, DEFAULT_CONFIG.outputDir, LEGACY_CONFIG_FILE),
+    path.join(workspaceDir, LEGACY_OUTPUT_DIR, PRIMARY_CONFIG_FILE),
+  ];
+}
 
-  if (!(await fileExists(configPath))) {
-    return DEFAULT_CONFIG;
-  }
-
-  const raw = JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(configPath, "utf8")));
+function mergeSoftwareFactoryConfig(raw: Partial<SoftwareFactoryConfig>): SoftwareFactoryConfig {
   return configSchema.parse({
     ...DEFAULT_CONFIG,
     ...raw,
@@ -43,6 +47,51 @@ export async function loadSoftwareFactoryConfig(workspaceDir: string): Promise<S
       ...(raw.promptPolicy || {}),
     },
   });
+}
+
+export async function resolveSoftwareFactoryConfig(workspaceDir: string): Promise<{
+  config: SoftwareFactoryConfig;
+  configPath: string;
+  hasConfig: boolean;
+  stateDir: string;
+}> {
+  const candidates = getSoftwareFactoryConfigCandidates(workspaceDir);
+  const configPath = await (async () => {
+    for (const candidate of candidates) {
+      if (await fileExists(candidate)) {
+        return candidate;
+      }
+    }
+
+    return candidates[0];
+  })();
+
+  if (!(await fileExists(configPath))) {
+    return {
+      config: DEFAULT_CONFIG,
+      configPath,
+      hasConfig: false,
+      stateDir: path.join(workspaceDir, DEFAULT_CONFIG.outputDir),
+    };
+  }
+
+  const raw = JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(configPath, "utf8")));
+  const config = mergeSoftwareFactoryConfig(raw);
+
+  return {
+    config,
+    configPath,
+    hasConfig: true,
+    stateDir: path.join(workspaceDir, config.outputDir),
+  };
+}
+
+export async function loadSoftwareFactoryConfig(workspaceDir: string): Promise<SoftwareFactoryConfig> {
+  return (await resolveSoftwareFactoryConfig(workspaceDir)).config;
+}
+
+export async function resolveSoftwareFactoryStateDir(workspaceDir: string) {
+  return (await resolveSoftwareFactoryConfig(workspaceDir)).stateDir;
 }
 
 export function resolveProvider(preferred?: string, fallback?: ProviderName): ProviderName {

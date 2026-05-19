@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self';" />
     <title>SquadsCli Desktop</title>
+    <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -92,6 +93,31 @@
             </div>
           </div>
 
+          <div class="route-summary" id="current-route">Carregando rota atual...</div>
+
+          <div class="route-deck" aria-label="Presets de execucao">
+            <button type="button" class="route-card active" data-stage="full-run">
+              <span>Build</span>
+              <strong>Executar ponta a ponta</strong>
+              <small>implementacao + qualidade</small>
+            </button>
+            <button type="button" class="route-card" data-stage="prd">
+              <span>Plan</span>
+              <strong>Comecar por PRD</strong>
+              <small>clarear antes de codar</small>
+            </button>
+            <button type="button" class="route-card" data-stage="review">
+              <span>Review</span>
+              <strong>Revisar riscos</strong>
+              <small>bugs, regressao e testes</small>
+            </button>
+            <button type="button" class="route-card" data-stage="autonomy">
+              <span>Autonomy</span>
+              <strong>Fechar ciclo</strong>
+              <small>memoria e proximo passo</small>
+            </button>
+          </div>
+
           <div class="composer-grid compact-grid">
             <label>
               <span>Squad</span>
@@ -137,13 +163,16 @@
             </label>
           </div>
 
-          <label class="checkbox-row">
+          <label class="checkbox-row execution-toggle" id="dry-run-card">
             <input id="dry-run-input" type="checkbox" />
-            <span>Executar em dry-run</span>
+            <span>
+              <strong>Dry-run seguro</strong>
+              <small>preview sem gravar artifacts por padrao</small>
+            </span>
           </label>
 
           <label class="composer-brief">
-            <span>Brief</span>
+            <span class="brief-label-row"><span>Brief</span><small id="brief-meter">0 caracteres</small></span>
             <textarea id="brief-input" placeholder="Descreva o objetivo da rodada para este workspace..."></textarea>
           </label>
 
@@ -175,7 +204,7 @@
                 <p class="eyebrow dim">activity</p>
                 <h3>Thread operacional</h3>
               </div>
-              <p class="panel-summary">feedback de execucao, doctor e retomadas</p>
+              <button id="clear-feed" class="ghost tiny">Limpar</button>
             </div>
             <div id="feed" class="activity-stream"></div>
           </section>

@@ -11,6 +11,8 @@ Endpoints iniciais:
 - `POST /video/plan/dry-run`
 - `POST /video/package`
 
+Os dry-runs de `runs` e `stages` retornam preview em memória e aceitam `workspaceDir` e `squad` no corpo. Eles não gravam artifacts por padrão.
+
 Objetivo desta fase:
 
 - expor o runtime atual por HTTP

@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { resolveSoftwareFactoryStateDir } from "../config.js";
 import {
   buildUniversalImportGuide,
   ensureVideoWorkflowPaths,
@@ -21,7 +22,8 @@ export async function runVideoPackageCommand(options: {
     : path.isAbsolute(options.inputPath)
     ? options.inputPath
     : path.join(options.workspaceDir, options.inputPath);
-  const workflowDir = path.join(options.workspaceDir, ".software-factory", "workflows", options.workflowName);
+  const stateDir = await resolveSoftwareFactoryStateDir(options.workspaceDir);
+  const workflowDir = path.join(stateDir, "workflows", options.workflowName);
   const preparedSource = await prepareVideoSource({
     workflowDir,
     input: absoluteInput,

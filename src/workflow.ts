@@ -162,6 +162,60 @@ async function writeReviewIssueFiles(reviewRoundDir: string, findingsSection: st
   }
 }
 
+function requireSection(responseText: string, heading: string, stage: RunStage) {
+  const section = extractSection(responseText, heading);
+
+  if (!section.trim()) {
+    throw new Error(`Resposta invalida para stage '${stage}': secao obrigatoria ausente ou vazia: ${heading}.`);
+  }
+
+  return section;
+}
+
+function requireTaskBreakdown(responseText: string, stage: RunStage) {
+  const tasks = requireSection(responseText, "Task Breakdown", stage);
+  const blocks = splitTaskBlocks(tasks);
+
+  if (blocks.length === 0) {
+    throw new Error(`Resposta invalida para stage '${stage}': Task Breakdown precisa conter pelo menos uma task em formato '###'.`);
+  }
+
+  return tasks;
+}
+
+function validateWorkflowArtifacts(responseText: string, stage: RunStage) {
+  if (stage === "prd") {
+    requireSection(responseText, "PRD", stage);
+    return;
+  }
+
+  if (stage === "techspec") {
+    requireSection(responseText, "Tech Spec", stage);
+    return;
+  }
+
+  if (stage === "tasks") {
+    requireTaskBreakdown(responseText, stage);
+    return;
+  }
+
+  if (stage === "full-run") {
+    requireSection(responseText, "PRD", stage);
+    requireSection(responseText, "Tech Spec", stage);
+    requireTaskBreakdown(responseText, stage);
+    return;
+  }
+
+  if (stage === "review") {
+    requireSection(responseText, "Gate Recommendation", stage);
+    return;
+  }
+
+  if (stage === "autonomy") {
+    requireSection(responseText, "Durable Workflow Memory", stage);
+  }
+}
+
 function nextStepForStage(stage: RunStage) {
   if (stage === "prd") return "create-techspec";
   if (stage === "techspec") return "create-tasks";
@@ -271,6 +325,7 @@ export async function writeWorkflowArtifacts(
   stage: RunStage,
   runId: string,
 ) {
+  validateWorkflowArtifacts(responseText, stage);
   await writeText(path.join(paths.currentRunDir, "response.md"), `${responseText.trim()}\n`);
   await updateTaskMemory(paths, stage, responseText);
 

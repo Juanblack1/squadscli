@@ -3,7 +3,7 @@ import type { SoftwareFactoryConfig } from "./types.js";
 export const DEFAULT_CONFIG: SoftwareFactoryConfig = {
   version: "1.0",
   name: "squadscli",
-  outputDir: ".squadscli",
+  outputDir: ".software-factory",
   defaultProvider: "openai",
   defaultEffort: "balanced",
   promptPolicy: {

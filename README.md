@@ -30,6 +30,8 @@ Este projeto transforma o runtime de squads em um sistema operacional de entrega
 
 - `squadscli`
 - listagem de squads disponíveis: `squadscli squads`
+- criação de squad mínimo: `squadscli squad create meu-squad "Meu Squad"`
+- inspeção visual de squad: `squadscli squad show software-factory`
 - modo REPL estilo terminal com estado de sessão: `squadscli console`
 - launcher desktop visual: `squadscli desktop`
 
@@ -326,18 +328,31 @@ Abra a interface moderna de terminal:
 software-factory console
 ```
 
-O console agora abre uma TUI estilo CLI moderna com:
+O console agora abre uma TUI simples no estilo Claude/OpenCode:
 
-- painel de sessão fixo
-- switcher explícito de `provider` e `model`
-- feed central de atividade
-- input interativo com comandos curtos para troca de contexto
+- barra compacta de contexto no topo
+- conversa/resultado no meio
+- prompt fixo e claro na parte inferior
+- comandos curtos para trocar contexto sem sair da tela
 - histórico por setas
 - atalhos de terminal
 
 Troca rápida dentro do console:
 
 ```text
+/compozy
+/idea Validar uma ideia de produto
+/prd Criar requisitos do onboarding
+/techspec Desenhar arquitetura do onboarding
+/tasks Quebrar em tarefas executaveis
+/execute Implementar as tarefas pendentes
+/review Revisar a entrega atual
+/fix Corrigir issues de review
+/verify Rodar verificacao final com evidencias
+/squad list
+/squad show
+/squad create growth-lab Growth Lab
+/squad next
 /provider list
 /provider next
 /provider claude
@@ -352,6 +367,42 @@ Fluxo mais simples de uso:
 2. Rode `/provider list` e troque o executor, se precisar
 3. Rode `/model list` e troque o modelo, se precisar
 4. Digite o brief e pressione Enter
+
+Fluxo Compozy-like dentro do SquadsCli:
+
+```text
+/idea -> /prd -> /techspec -> /tasks -> /execute -> /review -> /fix -> /verify
+```
+
+Esses comandos usam os conceitos das skills `cy-*` do Compozy como orquestracao local:
+
+- `cy-idea-factory`: explora ideia, riscos, alternativas e debate inicial
+- `cy-create-prd`: gera requisitos de produto e criterios de aceite
+- `cy-create-techspec`: transforma requisitos em desenho tecnico
+- `cy-create-tasks`: cria tarefas pequenas, rastreaveis e verificaveis
+- `cy-execute-task`: executa tarefas com contexto e status
+- `cy-review-round`: gera rodada de review estruturada
+- `cy-fix-reviews`: corrige issues de review com verificacao
+- `cy-final-verify`: exige evidencia fresca antes de declarar pronto
+- `cy-workflow-memory`: preserva aprendizados entre runs
+
+Gerenciar squads pela CLI:
+
+```bash
+software-factory squad list
+software-factory squad show software-factory
+software-factory squad create growth-lab "Growth Lab" --description "Squad para experimentos de produto" --skills "task-planning,code-review"
+```
+
+O `squad create` gera a estrutura mínima carregável:
+
+- `squads/<code>/squad.yaml`
+- `squads/<code>/squad-party.csv`
+- `squads/<code>/agents/lead.agent.md`
+- `squads/<code>/pipeline/pipeline.yaml`
+- `squads/<code>/pipeline/data/compozy-orchestration.md`
+- `squads/<code>/pipeline/steps/step-*.md`
+- `squads/<code>/_memory/memories.md`
 
 Ele mantém uma sessão persistida em `.software-factory/console-session.json` com:
 
@@ -370,6 +421,12 @@ Você pode digitar um brief direto para executar com o estado atual da sessão o
 /status
 /providers
 /models
+/compozy
+/idea Validar uma ideia
+/squads
+/squad list
+/squad show
+/squad create growth-lab Growth Lab
 /workflows
 /history
 /skills
@@ -460,6 +517,14 @@ software-factory create-tasks --name onboarding --brief "Quebrar onboarding em t
 ```bash
 software-factory run --name onboarding --brief "Executar fluxo completo do onboarding" --provider codex --model gpt-5.4 --effort lite
 ```
+
+Preview sem gravar artifacts:
+
+```bash
+software-factory run --name onboarding --brief "Executar fluxo completo do onboarding" --dry-run
+```
+
+Se quiser salvar o preview para auditoria, use `--persist-dry-run`. Respostas de providers agora precisam conter as seções obrigatórias do stage (`PRD`, `Tech Spec`, `Task Breakdown`, etc.); saída incompleta falha em vez de gravar artifacts ambíguos.
 
 ### Review
 
@@ -600,17 +665,31 @@ npm run check
 
 ## Publicação
 
-Publicar o próprio pacote e atualizar o repositório:
+Por padrão, `publish` faz apenas preview e não inicializa git, commita, cria repo, faz push ou publica pacote:
 
 ```bash
 software-factory publish --repo software-factory-cli --workspace .
 ```
 
+Para executar de verdade, confirme explicitamente. O push só acontece com working tree limpa:
+
+```bash
+software-factory publish --repo software-factory-cli --workspace . --yes
+```
+
+Para criar commit durante a publicação:
+
+```bash
+software-factory publish --repo software-factory-cli --workspace . --yes --commit --commit-message "chore: update software factory cli"
+```
+
+Por segurança, `--commit` usa `git add -u`. Adicione `--include-untracked` somente se quiser incluir arquivos novos no commit.
+
 Com GitHub Packages:
 
 ```bash
 set GITHUB_PACKAGES_TOKEN=seu_token
-software-factory publish --repo software-factory-cli --workspace . --github-packages
+software-factory publish --repo software-factory-cli --workspace . --yes --github-packages
 ```
 
 ## Status

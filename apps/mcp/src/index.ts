@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import path from "node:path";
 
-import { resolveEffort, resolveProvider } from "../../../src/config.js";
+import { resolveEffort, resolveProvider, resolveSoftwareFactoryStateDir } from "../../../src/config.js";
 import { runModelsCommand } from "../../../src/commands/models.js";
 import { runProvidersCommand } from "../../../src/commands/providers.js";
 import { runSoftwareFactoryCommand } from "../../../src/commands/run.js";
@@ -62,6 +62,7 @@ const TOOLS: ToolDefinition[] = [
         name: { type: "string" },
         brief: { type: "string" },
         workspaceDir: { type: "string" },
+        squad: { type: "string" },
         provider: { type: "string" },
         model: { type: "string" },
         effort: { type: "string" },
@@ -80,6 +81,7 @@ const TOOLS: ToolDefinition[] = [
         brief: { type: "string" },
         stage: { type: "string" },
         workspaceDir: { type: "string" },
+        squad: { type: "string" },
         provider: { type: "string" },
         model: { type: "string" },
         effort: { type: "string" },
@@ -97,6 +99,7 @@ const TOOLS: ToolDefinition[] = [
         brief: { type: "string" },
         stage: { type: "string" },
         workspaceDir: { type: "string" },
+        squad: { type: "string" },
       },
     },
   },
@@ -205,12 +208,25 @@ function resolveWorkspaceDir(value: unknown) {
   return path.resolve(typeof value === "string" && value.trim() ? value : process.cwd());
 }
 
+function optionalSquad(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 function toStage(value: unknown) {
   const stage = String(value || "full-run");
   if (!["full-run", "prd", "techspec", "tasks", "review", "autonomy"].includes(stage)) {
     throw new Error(`Stage invalido: ${stage}`);
   }
   return stage as "full-run" | "prd" | "techspec" | "tasks" | "review" | "autonomy";
+}
+
+function toRunMode(value: unknown) {
+  const mode = String(value || "full-run");
+  if (mode === "full-run" || mode === "review" || mode === "autonomy") {
+    return mode as "full-run" | "review" | "autonomy";
+  }
+
+  throw new Error(`Mode invalido: ${mode}`);
 }
 
 function toEditor(value: unknown) {
@@ -241,9 +257,10 @@ async function callTool(name: string, args: JsonObject) {
     if (typeof args.brief !== "string" || !args.brief.trim()) throw new Error("Campo 'brief' obrigatorio.");
     return await runSoftwareFactoryCommand({
       name: typeof args.name === "string" ? args.name : undefined,
+      squad: optionalSquad(args.squad),
       brief: args.brief,
       workspaceDir: resolveWorkspaceDir(args.workspaceDir),
-      mode: (typeof args.mode === "string" ? args.mode : "full-run") as "full-run" | "review" | "autonomy",
+      mode: toRunMode(args.mode),
       effort: resolveEffort(typeof args.effort === "string" ? args.effort : undefined),
       model: typeof args.model === "string" ? args.model : undefined,
       provider: resolveProvider(typeof args.provider === "string" ? args.provider : undefined),
@@ -256,6 +273,7 @@ async function callTool(name: string, args: JsonObject) {
     const stage = toStage(args.stage);
     return await runSoftwareFactoryCommand({
       name: typeof args.name === "string" ? args.name : undefined,
+      squad: optionalSquad(args.squad),
       brief: args.brief,
       workspaceDir: resolveWorkspaceDir(args.workspaceDir),
       mode: stageToMode(stage),
@@ -272,9 +290,12 @@ async function callTool(name: string, args: JsonObject) {
     if (typeof args.name !== "string" || !args.name.trim()) throw new Error("Campo 'name' obrigatorio.");
     const workspaceDir = resolveWorkspaceDir(args.workspaceDir);
     const stage = toStage(args.stage);
-    const paths = getWorkflowPaths(path.join(workspaceDir, ".software-factory"), args.name, "mcp-view");
+    const paths = getWorkflowPaths(await resolveSoftwareFactoryStateDir(workspaceDir), args.name, "mcp-view");
     const workflowSnapshot = await loadWorkflowArtifactSnapshot(paths);
-    const squadPacket = getStageSquadPacket(stage);
+    const squadPacket = getStageSquadPacket(stage, {
+      workspaceDir,
+      squadCode: optionalSquad(args.squad),
+    });
     const chunks = retrieveStageContext({
       stage,
       brief: args.brief,
