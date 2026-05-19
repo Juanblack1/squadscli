@@ -55,9 +55,10 @@ describe("squad command helpers", () => {
 
     const detail = runShowSquadCommand(workspaceDir, "growth-lab");
     expect(detail.name).toBe("Growth Lab");
-    expect(detail.skills).toEqual(["task-planning", "code-review"]);
+    expect(detail.skills).toEqual(expect.arrayContaining(["cy-create-prd", "cy-create-techspec", "cy-create-tasks", "cy-workflow-memory", "task-planning", "code-review"]));
     expect(detail.agents[0]?.id).toBe("lead");
     expect(detail.pipelineSteps.some((step) => step.agent === "lead")).toBe(true);
+    expect(detail.pipelineSteps.map((step) => step.name)).toEqual(expect.arrayContaining(["Idea Factory", "PRD", "TechSpec", "Final Verify", "Workflow Memory"]));
     expect(formatSquadDetailForTerminal(detail)).toContain("agents:");
   });
 

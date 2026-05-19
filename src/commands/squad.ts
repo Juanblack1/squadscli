@@ -38,7 +38,98 @@ export interface SquadDetail {
   }>;
 }
 
-const DEFAULT_SKILLS = ["task-planning", "codebase-search", "acceptance-gate"];
+export const COMPOZY_CORE_SKILLS = [
+  "cy-idea-factory",
+  "cy-create-prd",
+  "cy-create-techspec",
+  "cy-create-tasks",
+  "cy-execute-task",
+  "cy-review-round",
+  "cy-fix-reviews",
+  "cy-final-verify",
+  "cy-workflow-memory",
+  "task-planning",
+  "codebase-search",
+  "acceptance-gate",
+  "code-review",
+] as const;
+
+export const COMPOZY_ORCHESTRATION_PHASES = [
+  {
+    id: "idea",
+    name: "Idea Factory",
+    skill: "cy-idea-factory",
+    artifact: "_idea.md",
+    file: "steps/step-01-idea.md",
+    description: "Explora a ideia, riscos, alternativas e conselho de especialistas antes do PRD.",
+  },
+  {
+    id: "prd",
+    name: "PRD",
+    skill: "cy-create-prd",
+    artifact: "_prd.md",
+    file: "steps/step-02-prd.md",
+    description: "Transforma a ideia em requisitos de produto, criterios de aceite e ADRs.",
+  },
+  {
+    id: "techspec",
+    name: "TechSpec",
+    skill: "cy-create-techspec",
+    artifact: "_techspec.md",
+    file: "steps/step-03-techspec.md",
+    description: "Converte requisitos em arquitetura, contratos, dados e plano tecnico.",
+  },
+  {
+    id: "tasks",
+    name: "Tasks",
+    skill: "cy-create-tasks",
+    artifact: "_tasks.md + task_*.md",
+    file: "steps/step-04-tasks.md",
+    description: "Decompoe PRD e TechSpec em tarefas independentes, verificaveis e priorizadas.",
+  },
+  {
+    id: "execute",
+    name: "Execute",
+    skill: "cy-execute-task",
+    artifact: "task_*.md atualizado",
+    file: "steps/step-05-execute.md",
+    description: "Executa tarefas com contexto, validacao e atualizacao de status.",
+  },
+  {
+    id: "review",
+    name: "Review",
+    skill: "cy-review-round",
+    artifact: "reviews-NNN/issue_*.md",
+    file: "steps/step-06-review.md",
+    description: "Cria uma rodada de review com achados estruturados por severidade.",
+  },
+  {
+    id: "fix",
+    name: "Fix Reviews",
+    skill: "cy-fix-reviews",
+    artifact: "reviews-NNN atualizado",
+    file: "steps/step-07-fix-reviews.md",
+    description: "Triagem, correcao, verificacao e fechamento dos issues de review.",
+  },
+  {
+    id: "verify",
+    name: "Final Verify",
+    skill: "cy-final-verify",
+    artifact: "verification.md",
+    file: "steps/step-08-final-verify.md",
+    description: "Exige evidencia fresca antes de declarar pronto, commitar ou publicar.",
+  },
+  {
+    id: "memory",
+    name: "Workflow Memory",
+    skill: "cy-workflow-memory",
+    artifact: "memory/MEMORY.md",
+    file: "steps/step-09-memory.md",
+    description: "Promove aprendizados duraveis e compacta contexto entre runs.",
+  },
+] as const;
+
+const DEFAULT_SKILLS = [...COMPOZY_CORE_SKILLS];
 
 async function exists(filePath: string) {
   try {
@@ -98,6 +189,10 @@ function yamlList(values: string[]) {
   return values.length > 0 ? values.map((value) => `  - ${value}`).join("\n") : "  - task-planning";
 }
 
+function mergeSkills(values?: string[]) {
+  return Array.from(new Set([...DEFAULT_SKILLS, ...(values || [])].map((skill) => skill.trim()).filter(Boolean)));
+}
+
 function yamlBlock(value: string) {
   const lines = value.trim() ? value.trim().split(/\r?\n/) : ["Squad criado pelo SquadsCli."];
   return lines.map((line) => `  ${line}`).join("\n");
@@ -129,6 +224,9 @@ memory: "_memory/memories.md"
 
 skills:
 ${yamlList(options.skills)}
+
+data:
+  - pipeline/data/compozy-orchestration.md
 
 agents:
   - id: lead
@@ -206,35 +304,63 @@ Use Portugues do Brasil claro, objetivo e sem excesso de cerimonia.
 }
 
 function buildPipelineYaml(code: string, name: string) {
+  const steps = COMPOZY_ORCHESTRATION_PHASES.map((phase, index) => {
+    const stepNumber = String(index + 1).padStart(2, "0");
+    const dependency = index === 0 ? "" : `\n    depends_on: step-${String(index).padStart(2, "0")}`;
+    return `  - id: step-${stepNumber}
+    name: ${yamlString(phase.name)}
+    type: agent
+    agent: lead
+    file: ${phase.file}
+    activation: required
+    skill: ${phase.skill}
+    artifact: ${phase.artifact}${dependency}`;
+  }).join("\n\n");
+
   return `name: ${yamlString(`Pipeline - ${name}`)}
 version: "1.0.0"
 squad: ${yamlString(code)}
 
 description: >
-  Pipeline minimo criado pelo SquadsCli para intake, execucao e entrega rastreavel.
+  Pipeline inspirado no modelo Compozy: ideia, PRD, tech spec, tarefas,
+  execucao, review, correcao, verificacao final e memoria de workflow.
 
 steps:
-  - id: step-01
-    name: "Intake"
-    type: checkpoint
-    file: steps/step-01-intake.md
-    activation: required
+${steps}
+`;
+}
 
-  - id: step-02
-    name: "Execucao do Squad"
-    type: agent
-    agent: lead
-    file: steps/step-02-execution.md
-    depends_on: step-01
-    activation: required
+function buildOrchestrationMarkdown() {
+  return [
+    "# Compozy-like Orchestration",
+    "",
+    "Este squad usa uma orquestracao local inspirada no Compozy, mantendo os artefatos dentro do SquadsCli.",
+    "",
+    ...COMPOZY_ORCHESTRATION_PHASES.flatMap((phase, index) => [
+      `## ${index + 1}. ${phase.name}`,
+      "",
+      `- Skill: ${phase.skill}`,
+      `- Artifact: ${phase.artifact}`,
+      `- Objetivo: ${phase.description}`,
+      "",
+    ]),
+  ].join("\n");
+}
 
-  - id: step-03
-    name: "Gate Final"
-    type: agent
-    agent: lead
-    file: steps/step-03-final-gate.md
-    depends_on: step-02
-    activation: required
+function buildStepMarkdown(phase: (typeof COMPOZY_ORCHESTRATION_PHASES)[number]) {
+  return `# ${phase.name}
+
+Skill: ${phase.skill}
+
+Artifact esperado: ${phase.artifact}
+
+Objetivo: ${phase.description}
+
+Regras:
+
+- Leia memoria e artefatos anteriores antes de executar.
+- Escreva saidas rastreaveis para o proximo handoff.
+- Atualize memoria quando houver decisao, risco ou aprendizado duravel.
 `;
 }
 
@@ -314,7 +440,7 @@ export async function runCreateSquadCommand(options: CreateSquadCommandOptions) 
 
   const description = options.description?.trim() || `Squad ${name} criado pelo SquadsCli.`;
   const icon = options.icon?.trim() || "S";
-  const skills = options.skills?.length ? options.skills : DEFAULT_SKILLS;
+  const skills = mergeSkills(options.skills);
   const squadsDir = path.join(root, "squads");
   const squadDir = path.join(squadsDir, code);
   const createdFiles: string[] = [];
@@ -327,20 +453,20 @@ export async function runCreateSquadCommand(options: CreateSquadCommandOptions) 
 
   await ensureWorkspaceSupportFiles(root, createdFiles);
   await fs.mkdir(path.join(squadDir, "agents"), { recursive: true });
+  await fs.mkdir(path.join(squadDir, "pipeline", "data"), { recursive: true });
   await fs.mkdir(path.join(squadDir, "pipeline", "steps"), { recursive: true });
   await fs.mkdir(path.join(squadDir, "_memory"), { recursive: true });
 
-  const files = [
+  const files: Array<readonly [string, string]> = [
     ["squad.yaml", buildSquadYaml({ code, name, description, icon, skills })],
     ["squad-party.csv", buildSquadPartyCsv(name, icon, skills)],
     [path.join("agents", "lead.agent.md"), buildAgentMarkdown(name, icon, skills)],
     [path.join("pipeline", "pipeline.yaml"), buildPipelineYaml(code, name)],
-    [path.join("pipeline", "steps", "step-01-intake.md"), "# Intake\n\nCapture objetivo, contexto, restricoes e criterio de aceite.\n"],
-    [path.join("pipeline", "steps", "step-02-execution.md"), "# Execucao do Squad\n\nExecute o trabalho com o agente lead e registre decisoes relevantes.\n"],
-    [path.join("pipeline", "steps", "step-03-final-gate.md"), "# Gate Final\n\nValide qualidade, riscos, evidencias e proximos passos.\n"],
+    [path.join("pipeline", "data", "compozy-orchestration.md"), buildOrchestrationMarkdown()],
+    ...COMPOZY_ORCHESTRATION_PHASES.map((phase) => [path.join("pipeline", phase.file), buildStepMarkdown(phase)] as const),
     [path.join("_memory", "memories.md"), `# ${name} Memories\n\n- Squad criado em ${new Date().toISOString()}.\n`],
     ["README.md", `# ${name}\n\n${description}\n\n## Uso\n\n- \`squadscli squad show ${code}\`\n- \`squadscli console --squad ${code}\`\n- \`squadscli run --squad ${code} --brief \"...\"\`\n`],
-  ] as const;
+  ];
 
   for (const [relativePath, contents] of files) {
     const filePath = path.join(squadDir, relativePath);
@@ -417,4 +543,10 @@ export function formatSquadDetailForTerminal(detail: SquadDetail) {
     "pipeline:",
     steps,
   ].join("\n");
+}
+
+export function formatCompozyOrchestrationForTerminal() {
+  return COMPOZY_ORCHESTRATION_PHASES
+    .map((phase, index) => `${index + 1}. ${phase.name} (${phase.skill}) -> ${phase.artifact}`)
+    .join("\n");
 }

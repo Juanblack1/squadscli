@@ -340,6 +340,15 @@ O console agora abre uma TUI simples no estilo Claude/OpenCode:
 Troca rápida dentro do console:
 
 ```text
+/compozy
+/idea Validar uma ideia de produto
+/prd Criar requisitos do onboarding
+/techspec Desenhar arquitetura do onboarding
+/tasks Quebrar em tarefas executaveis
+/execute Implementar as tarefas pendentes
+/review Revisar a entrega atual
+/fix Corrigir issues de review
+/verify Rodar verificacao final com evidencias
 /squad list
 /squad show
 /squad create growth-lab Growth Lab
@@ -359,6 +368,24 @@ Fluxo mais simples de uso:
 3. Rode `/model list` e troque o modelo, se precisar
 4. Digite o brief e pressione Enter
 
+Fluxo Compozy-like dentro do SquadsCli:
+
+```text
+/idea -> /prd -> /techspec -> /tasks -> /execute -> /review -> /fix -> /verify
+```
+
+Esses comandos usam os conceitos das skills `cy-*` do Compozy como orquestracao local:
+
+- `cy-idea-factory`: explora ideia, riscos, alternativas e debate inicial
+- `cy-create-prd`: gera requisitos de produto e criterios de aceite
+- `cy-create-techspec`: transforma requisitos em desenho tecnico
+- `cy-create-tasks`: cria tarefas pequenas, rastreaveis e verificaveis
+- `cy-execute-task`: executa tarefas com contexto e status
+- `cy-review-round`: gera rodada de review estruturada
+- `cy-fix-reviews`: corrige issues de review com verificacao
+- `cy-final-verify`: exige evidencia fresca antes de declarar pronto
+- `cy-workflow-memory`: preserva aprendizados entre runs
+
 Gerenciar squads pela CLI:
 
 ```bash
@@ -373,6 +400,8 @@ O `squad create` gera a estrutura mínima carregável:
 - `squads/<code>/squad-party.csv`
 - `squads/<code>/agents/lead.agent.md`
 - `squads/<code>/pipeline/pipeline.yaml`
+- `squads/<code>/pipeline/data/compozy-orchestration.md`
+- `squads/<code>/pipeline/steps/step-*.md`
 - `squads/<code>/_memory/memories.md`
 
 Ele mantém uma sessão persistida em `.software-factory/console-session.json` com:
@@ -392,6 +421,8 @@ Você pode digitar um brief direto para executar com o estado atual da sessão o
 /status
 /providers
 /models
+/compozy
+/idea Validar uma ideia
 /squads
 /squad list
 /squad show

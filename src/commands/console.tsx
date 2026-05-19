@@ -19,6 +19,8 @@ import { runModelsCommand } from "./models.js";
 import { runProvidersCommand } from "./providers.js";
 import { runSoftwareFactoryCommand } from "./run.js";
 import {
+  COMPOZY_ORCHESTRATION_PHASES,
+  formatCompozyOrchestrationForTerminal,
   formatSquadDetailForTerminal,
   formatSquadListForTerminal,
   runCreateSquadCommand,
@@ -51,7 +53,7 @@ type SlashCommand = {
 type MessageKind = "system" | "user" | "result" | "error";
 type SidePanel = "squads" | "providers" | "workflows" | "runs" | "skills";
 type ConsoleTrack = "build" | "plan" | "review" | "autonomy";
-type OverlayMode = "none" | "commands" | "session" | "run";
+type OverlayMode = "none" | "commands" | "session" | "run" | "message";
 type ProviderRuntime = Awaited<ReturnType<typeof runProvidersCommand>>["providers"][number];
 type ModelRuntime = Awaited<ReturnType<typeof runModelsCommand>>["providers"][number];
 
@@ -82,6 +84,8 @@ const MODE_VALUES: RunMode[] = ["full-run", "review", "autonomy"];
 const STAGE_VALUES: RunStage[] = ["full-run", "prd", "techspec", "tasks", "review", "autonomy"];
 const PANEL_ORDER: SidePanel[] = ["squads", "providers", "workflows", "runs", "skills"];
 const HELP_TEXT = [
+  "/compozy mostra a orquestracao Idea -> Verify",
+  "/idea | /prd | /techspec | /tasks | /execute | /review | /fix | /verify <brief>",
   "/squad list | /squad show | /squad create meu-squad Nome do Squad",
   "/squad next | /squad prev | /squad 2 | /squad software-factory",
   "/help ou /commands abre a tela de comandos",
@@ -100,6 +104,13 @@ const HELP_TEXT = [
 ].join("\n");
 
 const COMMAND_SUGGESTIONS: CommandSuggestion[] = [
+  { command: "/compozy", description: "mostra pipeline e skills estilo Compozy" },
+  { command: "/idea", description: "explora ideia antes do PRD" },
+  { command: "/prd", description: "gera requisitos de produto" },
+  { command: "/techspec", description: "gera desenho tecnico" },
+  { command: "/tasks", description: "quebra em tarefas executaveis" },
+  { command: "/execute", description: "executa fluxo completo" },
+  { command: "/fix", description: "corrige issues de review" },
   { command: "/build", description: "ativa o fluxo padrao de execucao completa" },
   { command: "/plan", description: "ativa o fluxo de planejamento rapido via PRD" },
   { command: "/provider list", description: "lista providers e mostra como trocar" },
@@ -137,6 +148,73 @@ const TRACK_RECIPES: Record<ConsoleTrack, string[]> = {
     "faça a rodada completa de implementacao e qualidade",
   ],
 };
+
+const ORCHESTRATION_COMMANDS = [
+  {
+    command: "idea",
+    mode: "full-run" as RunMode,
+    stage: "prd" as RunStage,
+    skill: "cy-idea-factory",
+    promptPrefix: "Execute uma fase Idea Factory: refine a ideia, levante riscos, alternativas e perguntas bloqueantes antes do PRD.",
+  },
+  {
+    command: "prd",
+    mode: "full-run" as RunMode,
+    stage: "prd" as RunStage,
+    skill: "cy-create-prd",
+    promptPrefix: "Execute uma fase PRD: transforme o brief em requisitos de produto, criterios de aceite e decisoes rastreaveis.",
+  },
+  {
+    command: "techspec",
+    mode: "full-run" as RunMode,
+    stage: "techspec" as RunStage,
+    skill: "cy-create-techspec",
+    promptPrefix: "Execute uma fase TechSpec: traduza requisitos em arquitetura, contratos, dados, riscos e plano tecnico.",
+  },
+  {
+    command: "tasks",
+    mode: "full-run" as RunMode,
+    stage: "tasks" as RunStage,
+    skill: "cy-create-tasks",
+    promptPrefix: "Execute uma fase Tasks: quebre PRD e TechSpec em tarefas independentes, verificaveis e ordenadas.",
+  },
+  {
+    command: "execute",
+    mode: "full-run" as RunMode,
+    stage: "full-run" as RunStage,
+    skill: "cy-execute-task",
+    promptPrefix: "Execute tarefas end-to-end com memoria, validacao e status rastreavel.",
+  },
+  {
+    command: "review",
+    mode: "review" as RunMode,
+    stage: "review" as RunStage,
+    skill: "cy-review-round",
+    promptPrefix: "Execute uma rodada de review: priorize bugs, regressao, riscos e lacunas de teste.",
+  },
+  {
+    command: "fix",
+    mode: "review" as RunMode,
+    stage: "review" as RunStage,
+    skill: "cy-fix-reviews",
+    promptPrefix: "Execute correcao de reviews: triagem, fix de causa raiz, verificacao e atualizacao dos issues.",
+  },
+  {
+    command: "verify",
+    mode: "review" as RunMode,
+    stage: "review" as RunStage,
+    skill: "cy-final-verify",
+    promptPrefix: "Execute verificacao final com evidencia fresca antes de declarar pronto.",
+  },
+];
+
+function getOrchestrationCommand(name: string) {
+  return ORCHESTRATION_COMMANDS.find((item) => item.command === name);
+}
+
+function formatOrchestrationCommands() {
+  return ORCHESTRATION_COMMANDS.map((item) => `/${item.command} (${item.skill})`).join(" -> ");
+}
 
 function parseSlashCommand(line: string): SlashCommand {
   const trimmed = line.trim().slice(1);
@@ -891,11 +969,73 @@ function LatestMessageCard(props: { message: ConsoleMessage | null }) {
   );
 }
 
+function TemporaryScreen(props: { title: string; subtitle?: string; children: React.ReactNode }) {
+  return (
+    <Box flexDirection="column" paddingX={1} paddingY={1}>
+      <Box marginBottom={1}>
+        <Text color="cyanBright" bold>{props.title}</Text>
+        {props.subtitle ? <Text color="gray">  {props.subtitle}</Text> : null}
+      </Box>
+      <Box flexDirection="column">
+        {props.children}
+      </Box>
+      <Box marginTop={1}>
+        <Text color="gray">Esc volta para o prompt</Text>
+      </Box>
+    </Box>
+  );
+}
+
+function CommandResultScreen(props: { message: ConsoleMessage | null }) {
+  if (!props.message) {
+    return (
+      <TemporaryScreen title="SquadsCli">
+        <Text color="gray">Nenhum resultado ainda.</Text>
+      </TemporaryScreen>
+    );
+  }
+
+  return (
+    <TemporaryScreen title={props.message.title} subtitle={`${props.message.kind} · ${formatClock(props.message.createdAt)}`}>
+      <Text color={props.message.kind === "error" ? "red" : "gray"}>{truncateLines(props.message.body, props.message.kind === "result" ? 18 : 24)}</Text>
+    </TemporaryScreen>
+  );
+}
+
+function MinimalPromptView(props: {
+  session: SessionState;
+  inputValue: string;
+  onInputChange: (value: string) => void;
+  onSubmit: () => void;
+  suggestions: CommandSuggestion[];
+  busy: boolean;
+  track: ConsoleTrack;
+  model: string;
+}) {
+  return (
+    <Box flexDirection="column" paddingX={1} paddingY={1}>
+      <Text>
+        <Text color={props.busy ? "yellowBright" : "greenBright"}>{props.busy ? "running" : "ready"}</Text>
+        <Text color="gray">  </Text>
+        <Text color="white">{props.session.squad}</Text>
+        <Text color="gray"> · {props.session.provider} · {props.model} · {props.session.dryRun ? "dry-run" : "live"} · {formatTrackLabel(props.track)}</Text>
+      </Text>
+      <Box marginTop={1}>
+        <Text color="cyanBright">› </Text>
+        <TextInput value={props.inputValue} onChange={props.onInputChange} onSubmit={() => { props.onSubmit(); }} placeholder="Digite o brief ou / para comandos" />
+      </Box>
+      {props.inputValue.trim().startsWith("/") ? <SuggestionList suggestions={props.suggestions} /> : null}
+      {!props.inputValue.trim() && !props.busy ? <Text color="gray">/help comandos · /compozy fluxo · Ctrl+G comandos · Ctrl+Y sessao · Ctrl+R run</Text> : null}
+    </Box>
+  );
+}
+
 function EmptyConversation(props: { session: SessionState }) {
   return (
     <Box flexDirection="column" marginTop={1} marginBottom={1}>
       <Text color="gray">Digite no prompt abaixo. A rota atual fica na barra de contexto.</Text>
-      <Text color="gray">Comandos uteis: <Text color="cyan">/help</Text> <Text color="cyan">/provider list</Text> <Text color="cyan">/model list</Text> <Text color="cyan">/plan &lt;brief&gt;</Text> <Text color="cyan">/build &lt;brief&gt;</Text></Text>
+      <Text color="gray">Pipeline: <Text color="cyan">/idea</Text> <Text color="gray">-&gt;</Text> <Text color="cyan">/prd</Text> <Text color="gray">-&gt;</Text> <Text color="cyan">/techspec</Text> <Text color="gray">-&gt;</Text> <Text color="cyan">/tasks</Text> <Text color="gray">-&gt;</Text> <Text color="cyan">/execute</Text> <Text color="gray">-&gt;</Text> <Text color="cyan">/review</Text> <Text color="gray">-&gt;</Text> <Text color="cyan">/fix</Text> <Text color="gray">-&gt;</Text> <Text color="cyan">/verify</Text></Text>
+      <Text color="gray">Comandos uteis: <Text color="cyan">/compozy</Text> <Text color="cyan">/squad show</Text> <Text color="cyan">/provider list</Text> <Text color="cyan">/model list</Text></Text>
       <Text color="gray">Sessao: <Text color="white">{props.session.squad}</Text> · <Text color="white">{props.session.provider}</Text> · <Text color="white">{props.session.model || "auto"}</Text></Text>
     </Box>
   );
@@ -1046,6 +1186,8 @@ function CommandsOverlay(props: { session: SessionState }) {
       <Text color="gray">{"Fluxo principal: provider -> model -> brief -> Enter"}</Text>
       <Box marginTop={1} flexDirection="column">
         {[
+          "/compozy | /idea | /prd | /techspec | /tasks",
+          "/execute | /review | /fix | /verify",
           "/provider list | /provider next | /provider claude",
           "/model list | /model next | /model sonnet | /model auto",
           "/squad list | /squad show | /squad create meu-squad Nome",
@@ -1212,6 +1354,10 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       })();
     }, [preferredSquad, reloadSurfaceData, workspaceDir]);
 
+  useEffect(() => {
+    output.write("\x1b[2J\x1b[H");
+  }, [overlay]);
+
   const updateSession = useCallback(async (updater: (current: SessionState) => SessionState, message?: string) => {
     if (!session) return;
     const next = updater(session);
@@ -1274,6 +1420,32 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
 
     if (command.name === "dashboard" || command.name === "run") {
       setOverlay("run");
+      return;
+    }
+
+    if (command.name === "compozy") {
+      appendMessage(
+        "system",
+        "Orquestracao Compozy-like",
+        `${formatOrchestrationCommands()}\n\n${formatCompozyOrchestrationForTerminal()}\n\nUse /idea <brief> para comecar ou pule para /prd, /techspec, /tasks, /execute, /review, /fix ou /verify.`,
+      );
+      return;
+    }
+
+    const orchestrationCommand = getOrchestrationCommand(command.name);
+    if (orchestrationCommand) {
+      const nextSession = { ...session, mode: orchestrationCommand.mode, stage: orchestrationCommand.stage };
+      if (!command.argText) {
+        setSession(nextSession);
+        await persistState(nextSession);
+        appendMessage("system", "Fase selecionada", `/${orchestrationCommand.command} usa ${orchestrationCommand.skill}.\nDigite /${orchestrationCommand.command} <brief> para executar esta fase.`);
+        return;
+      }
+
+      await runWorkflow(`${orchestrationCommand.promptPrefix}\n\nBrief:\n${command.argText}`, {
+        mode: orchestrationCommand.mode,
+        stage: orchestrationCommand.stage,
+      });
       return;
     }
 
@@ -1540,8 +1712,10 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       setBusy(true);
       try {
         await handleSlashCommand(value);
+        setOverlay((current) => current === "none" ? "message" : current);
       } catch (error) {
         appendMessage("error", "Falha no comando", error instanceof Error ? error.message : String(error));
+        setOverlay("message");
       } finally {
         setBusy(false);
       }
@@ -1665,44 +1839,47 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     );
   }
 
-  const surfaceWidth = Math.max(72, Math.min(118, (output.columns || 100) - 2));
   const currentModel = formatCurrentModel(session, modelsData);
-  const providerReady = Boolean(providersData?.providers.find((item) => item.provider === session.provider)?.ready);
+
+  if (overlay === "commands") {
+    return (
+      <TemporaryScreen title="Commands" subtitle="guia rapido">
+        <CommandsOverlay session={session} />
+      </TemporaryScreen>
+    );
+  }
+
+  if (overlay === "session") {
+    return (
+      <TemporaryScreen title="Session" subtitle={`${session.squad} · ${session.provider} · ${currentModel}`}>
+        <SessionOverlay session={session} squads={availableSquads} providersData={providersData} modelsData={modelsData} />
+      </TemporaryScreen>
+    );
+  }
+
+  if (overlay === "run") {
+    return (
+      <TemporaryScreen title="Run" subtitle={busy ? "executando" : "monitor"}>
+        <RunMonitorView execution={primaryExecution} busy={busy} />
+      </TemporaryScreen>
+    );
+  }
+
+  if (overlay === "message") {
+    return <CommandResultScreen message={latestMessage} />;
+  }
 
   return (
-    <Box flexDirection="column" alignItems="center">
-      <Box width={surfaceWidth} flexDirection="column">
-        <Box marginTop={1} marginBottom={1} flexDirection="column">
-          <Text color="white" bold>SquadsCli</Text>
-          <Text color="gray">{path.basename(workspaceDir)} · prompt abaixo, contexto acima</Text>
-        </Box>
-
-        <ContextBar session={session} track={track} model={currentModel} providerReady={providerReady} busy={busy} />
-
-        {overlay === "commands" ? <CommandsOverlay session={session} /> : null}
-        {overlay === "session" ? <SessionOverlay session={session} squads={availableSquads} providersData={providersData} modelsData={modelsData} /> : null}
-        {overlay === "run" ? <RunMonitorView execution={primaryExecution} busy={busy} /> : null}
-
-        {overlay === "none" ? <ConversationView messages={messages} session={session} /> : null}
-        {overlay === "none" && primaryExecution && (busy || primaryExecution.status === "running") ? <RunMonitorView execution={primaryExecution} busy={busy} /> : null}
-
-        <Box marginTop={1}>
-          <Panel title="Prompt" subtitle={busy ? "running" : session.dryRun ? "dry-run preview" : "live"} tone={session.dryRun ? "warning" : "default"}>
-            <Text color="gray">Digite o brief e pressione Enter. Slash commands ajustam a sessao sem sair da tela.</Text>
-            <Box marginTop={1} borderStyle="round" borderColor={busy ? "yellow" : "cyan"} paddingX={1} flexDirection="column">
-              <Text color="gray">{session.squad} / {session.provider} / {currentModel} / {formatTrackLabel(track)}</Text>
-              <TextInput value={inputValue} onChange={setInputValue} onSubmit={() => { void submit(); }} placeholder="Ex: crie um squad de produto | /squad list | /provider list | /help" />
-            </Box>
-            {inputValue.trim().startsWith("/") ? <SuggestionList suggestions={suggestions} /> : null}
-            {!inputValue.trim() && !busy ? <Text color="gray">Enter executa · /squad show visualiza · /squad create cria · Ctrl+G comandos · Esc fecha overlay</Text> : null}
-          </Panel>
-        </Box>
-
-        <Box marginTop={1}>
-          <Text color="gray">ctrl+g commands   ctrl+y session   ctrl+r run   ctrl+j/k squad   ctrl+p provider   ctrl+o model</Text>
-        </Box>
-      </Box>
-    </Box>
+    <MinimalPromptView
+      session={session}
+      inputValue={inputValue}
+      onInputChange={setInputValue}
+      onSubmit={submit}
+      suggestions={suggestions}
+      busy={busy}
+      track={track}
+      model={currentModel}
+    />
   );
 }
 
