@@ -1,5 +1,12 @@
 const storageKeys = ["squadscli-desktop-session-history", "software-factory-desktop-session-history"];
+const layoutStorageKey = "squadscli-desktop-layout";
 
+const launcherOverlay = document.getElementById("launcher-overlay");
+const launcherChooseFolder = document.getElementById("launcher-choose-folder");
+const launcherClearHistory = document.getElementById("launcher-clear-history");
+const launcherRecents = document.getElementById("launcher-recents");
+const appShell = document.querySelector(".app-shell");
+const contextColumn = document.querySelector(".context-column");
 const workspaceName = document.getElementById("workspace-name");
 const workspacePath = document.getElementById("workspace-path");
 const readyCount = document.getElementById("ready-count");
@@ -35,12 +42,70 @@ const inspectorMemory = document.getElementById("inspector-memory");
 const currentRoute = document.getElementById("current-route");
 const dryRunCard = document.getElementById("dry-run-card");
 const routeButtons = Array.from(document.querySelectorAll(".route-card"));
+const focusChatButton = document.getElementById("focus-chat");
+const toggleLeftPanelButton = document.getElementById("toggle-left-panel");
+const toggleRightPanelButton = document.getElementById("toggle-right-panel");
+const collapseLeftRailButton = document.getElementById("collapse-left-rail");
+const collapseRightInspectorButton = document.getElementById("collapse-right-inspector");
+const providerButton = document.getElementById("provider-button");
+const modelButton = document.getElementById("model-button");
+const effortButton = document.getElementById("effort-button");
+const settingsButton = document.getElementById("settings-button");
+const providerAlert = document.querySelector(".provider-alert");
+const providerReadiness = document.getElementById("provider-readiness");
+const modelReadiness = document.getElementById("model-readiness");
+const modalBackdrop = document.getElementById("modal-backdrop");
+const providerModal = document.getElementById("provider-modal");
+const modelModal = document.getElementById("model-modal");
+const providerSearch = document.getElementById("provider-search");
+const modelSearch = document.getElementById("model-search");
+const providerList = document.getElementById("provider-list");
+const modelList = document.getElementById("model-list");
+const connectProviderFromModels = document.getElementById("connect-provider-from-models");
 
 let snapshot = null;
 let currentView = "home";
 let sessionHistory = loadSessionHistory();
 let isRunning = false;
+let layoutState = loadLayoutState();
 const desktopApi = window.softwareFactoryDesktop;
+
+function loadLayoutState() {
+  try {
+    const value = JSON.parse(localStorage.getItem(layoutStorageKey) || "{}");
+    return {
+      leftCollapsed: Boolean(value.leftCollapsed),
+      rightCollapsed: Boolean(value.rightCollapsed),
+      focus: Boolean(value.focus),
+    };
+  } catch {
+    return { leftCollapsed: false, rightCollapsed: false, focus: false };
+  }
+}
+
+function persistLayoutState() {
+  localStorage.setItem(layoutStorageKey, JSON.stringify(layoutState));
+}
+
+function applyLayoutState() {
+  appShell.classList.toggle("left-collapsed", layoutState.leftCollapsed && !layoutState.focus);
+  appShell.classList.toggle("right-collapsed", layoutState.rightCollapsed && !layoutState.focus);
+  appShell.classList.toggle("focus-chat", layoutState.focus);
+  toggleLeftPanelButton.classList.toggle("active", layoutState.leftCollapsed && !layoutState.focus);
+  toggleRightPanelButton.classList.toggle("active", layoutState.rightCollapsed && !layoutState.focus);
+  focusChatButton.classList.toggle("active", layoutState.focus);
+  toggleLeftPanelButton.textContent = layoutState.leftCollapsed && !layoutState.focus ? "Show rail" : "Hide rail";
+  toggleRightPanelButton.textContent = layoutState.rightCollapsed && !layoutState.focus ? "Show inspector" : "Hide inspector";
+  focusChatButton.textContent = layoutState.focus ? "Exit focus" : "Focus";
+  collapseLeftRailButton.textContent = layoutState.leftCollapsed && !layoutState.focus ? "Show rail" : "Collapse rail";
+  collapseRightInspectorButton.textContent = layoutState.rightCollapsed && !layoutState.focus ? "Show" : "Collapse";
+}
+
+function updateLayoutState(updater) {
+  layoutState = updater(layoutState);
+  persistLayoutState();
+  applyLayoutState();
+}
 
 function loadSessionHistory() {
   for (const key of storageKeys) {
@@ -58,6 +123,7 @@ function loadSessionHistory() {
 
 function persistSessionHistory() {
   localStorage.setItem(storageKeys[0], JSON.stringify(sessionHistory.slice(0, 24)));
+  renderLauncherRecents();
 }
 
 function recordSession(entry) {
@@ -77,11 +143,48 @@ function createElement(tag, className, text) {
   return element;
 }
 
+function renderLauncherRecents() {
+  if (!launcherRecents) return;
+  launcherRecents.innerHTML = "";
+
+  if (!sessionHistory.length) {
+    launcherRecents.appendChild(createElement("div", "launcher-empty", "No recent workspaces yet."));
+    return;
+  }
+
+  const seen = new Set();
+  sessionHistory
+    .filter((entry) => {
+      if (!entry.workspace || seen.has(entry.workspace)) return false;
+      seen.add(entry.workspace);
+      return true;
+    })
+    .slice(0, 3)
+    .forEach((entry) => {
+      const button = createElement("button", "launcher-recent", "");
+      button.type = "button";
+      const meta = createElement("span", "", entry.workspace);
+      const badge = createElement("strong", "", entry.provider ? `${entry.provider} ready` : "recent");
+      button.appendChild(meta);
+      button.appendChild(createElement("small", "", `Last opened: ${compactDate(entry.timestamp) || "recently"}`));
+      button.appendChild(badge);
+      button.addEventListener("click", async () => {
+        await refreshSnapshot(() => window.softwareFactoryDesktop.refreshWorkspace(entry.workspace));
+      });
+      launcherRecents.appendChild(button);
+    });
+}
+
+function setLauncherVisible(visible) {
+  launcherOverlay.hidden = !visible;
+}
+
 function appendFeed(kind, title, body) {
   const article = createElement("article", `feed-card ${kind}`);
   article.appendChild(createElement("h3", "", title));
   appendFeedBody(article, body);
-  feed.prepend(article);
+  feed.appendChild(article);
+  article.scrollIntoView({ block: "end" });
 }
 
 function appendFeedBody(article, body) {
@@ -124,7 +227,7 @@ function summarizeFeedObject(body) {
 
 function setStatus(label, kind) {
   statusBadge.textContent = label;
-  statusBadge.className = `meta-chip ${kind}`;
+  statusBadge.className = `status-dot ${kind}`;
   updateComposerChrome();
 }
 
@@ -166,6 +269,40 @@ function getComposerState() {
   };
 }
 
+function getProviderMeta(providerName) {
+  return snapshot?.providers.find((provider) => provider.provider === providerName) || null;
+}
+
+function getModelBlock(providerName) {
+  return snapshot?.models.find((provider) => provider.provider === providerName) || snapshot?.models[0] || null;
+}
+
+function formatCommandBinary(commandBinary) {
+  if (!commandBinary) return "n/a";
+  if (typeof commandBinary === "string") return commandBinary;
+  if (commandBinary.resolvedPath) return commandBinary.resolvedPath;
+  if (commandBinary.binary) return `${commandBinary.binary} (${commandBinary.available ? "found" : "missing"})`;
+  return "runtime";
+}
+
+function updateQuickConfig() {
+  const provider = providerSelect.value || snapshot?.defaultProvider || "auto";
+  const providerMeta = getProviderMeta(provider);
+  const modelBlock = getModelBlock(provider);
+  const model = modelSelect.value || "auto";
+  providerReadiness.textContent = providerMeta
+    ? `${providerMeta.ready ? "Conectado" : "Precisa configurar"} · ${formatCommandBinary(providerMeta.commandBinary) || providerMeta.kind || "runtime"}`
+    : "Provider ainda nao carregado";
+  modelReadiness.textContent = model === "auto"
+    ? `auto usa ${modelBlock?.activeModel || "o padrão do provider"}`
+    : `${provider} vai executar com ${model}`;
+  effortButton.textContent = `Effort: ${effortSelect.value || snapshot?.defaultEffort || "balanced"}`;
+  providerButton?.classList.toggle("not-ready", Boolean(providerMeta && !providerMeta.ready));
+  providerButton?.classList.toggle("ready", Boolean(providerMeta?.ready));
+  providerAlert?.classList.toggle("ready", Boolean(providerMeta?.ready));
+  modelButton?.classList.toggle("auto", !modelSelect.value);
+}
+
 function stageLabel(stage) {
   if (stage === "full-run") return "Build";
   if (stage === "prd") return "Plan";
@@ -203,6 +340,7 @@ function updateComposerChrome() {
     : dryRunInput.checked
       ? "Validar preview"
       : `Rodar ${stageLabel(stageSelect.value)}`;
+  updateQuickConfig();
 }
 
 function setStage(stage) {
@@ -253,12 +391,183 @@ function createInspectorCard(title, subtitle, meta, action) {
   return card;
 }
 
+function createActionButton(label, className, action) {
+  const button = createElement("button", className, label);
+  button.type = "button";
+  if (action) button.addEventListener("click", action);
+  return button;
+}
+
+function createMetaPair(label, value) {
+  const item = createElement("div", "modal-meta-item");
+  item.appendChild(createElement("span", "", label));
+  item.appendChild(createElement("strong", "", value || "-"));
+  return item;
+}
+
+function providerStatusLabel(provider) {
+  return provider.ready ? "ready" : "needs setup";
+}
+
+function closeModal() {
+  modalBackdrop.hidden = true;
+  providerModal.hidden = true;
+  modelModal.hidden = true;
+}
+
+function openModal(kind) {
+  if (!snapshot) return;
+  modalBackdrop.hidden = false;
+  providerModal.hidden = kind !== "provider";
+  modelModal.hidden = kind !== "model";
+
+  if (kind === "provider") {
+    renderProviderModal();
+    providerSearch.focus();
+  } else {
+    renderModelModal();
+    modelSearch.focus();
+  }
+}
+
+function renderProviderModal() {
+  if (!snapshot) return;
+  providerList.innerHTML = "";
+  const query = providerSearch.value.trim().toLowerCase();
+  const providers = snapshot.providers.filter((provider) => {
+    const text = [provider.provider, provider.description, provider.kind, formatCommandBinary(provider.commandBinary), provider.activeModel]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return !query || text.includes(query);
+  });
+
+  if (!providers.length) {
+    providerList.appendChild(createElement("div", "stream-empty", "Nenhum provider encontrado."));
+    return;
+  }
+
+  providers.forEach((provider) => {
+    const row = createElement("button", `modal-row provider-row${provider.provider === providerSelect.value ? " active" : ""}`);
+    row.type = "button";
+    const head = createElement("div", "modal-row-head");
+    head.appendChild(createElement("strong", "", provider.provider));
+    head.appendChild(createElement("span", `status-pill ${provider.ready ? "ready" : "warn"}`, providerStatusLabel(provider)));
+    row.appendChild(head);
+    row.appendChild(createElement("p", "modal-row-copy", provider.description || "Provider configurado no registry local."));
+    const meta = createElement("div", "modal-meta-grid");
+    meta.appendChild(createMetaPair("modelo ativo", provider.activeModel || "provider-default"));
+    meta.appendChild(createMetaPair("tipo", provider.kind));
+    meta.appendChild(createMetaPair("binario", formatCommandBinary(provider.commandBinary)));
+    meta.appendChild(createMetaPair("status", provider.ready ? "pronto para rodar" : "configure credenciais/binario"));
+    row.appendChild(meta);
+    row.addEventListener("click", () => selectProvider(provider.provider, { close: true }));
+    providerList.appendChild(row);
+  });
+}
+
+function modelValuesFor(block) {
+  const values = [{ value: "", label: "auto", tone: "Provider default" }];
+  const seen = new Set([""]);
+  [block?.activeModel, ...(block?.suggestedModels || [])].filter(Boolean).forEach((model) => {
+    if (seen.has(model)) return;
+    seen.add(model);
+    values.push({ value: model, label: model, tone: model === block?.activeModel ? "Modelo ativo" : "Modelo sugerido" });
+  });
+  return values;
+}
+
+function renderModelModal() {
+  if (!snapshot) return;
+  modelList.innerHTML = "";
+  const query = modelSearch.value.trim().toLowerCase();
+  let rendered = 0;
+
+  snapshot.models.forEach((block) => {
+    const providerMeta = getProviderMeta(block.provider);
+    const group = createElement("section", `model-group${block.provider === providerSelect.value ? " active" : ""}`);
+    const header = createElement("div", "model-group-header");
+    header.appendChild(createElement("strong", "", block.provider));
+    header.appendChild(createElement("span", `status-pill ${providerMeta?.ready ? "ready" : "warn"}`, providerMeta?.ready ? "ready" : "needs setup"));
+    group.appendChild(header);
+
+    const rows = modelValuesFor(block).filter((item) => {
+      const text = [item.label, item.tone, block.provider, block.kind, block.notes]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return !query || text.includes(query);
+    });
+
+    rows.forEach((item) => {
+      const active = block.provider === providerSelect.value && item.value === modelSelect.value;
+      const row = createElement("button", `modal-row model-row${active ? " active" : ""}`);
+      row.type = "button";
+      const head = createElement("div", "modal-row-head");
+      head.appendChild(createElement("strong", "", item.label));
+      head.appendChild(createElement("span", "status-pill neutral", item.tone));
+      row.appendChild(head);
+      row.appendChild(createElement("p", "modal-row-copy", item.value ? `${block.provider} · ${block.kind}` : `Usar o modelo padrao de ${block.provider}`));
+      row.appendChild(createElement("small", "modal-note", block.notes || "Modelo disponível para esta execução."));
+      row.addEventListener("click", () => selectModel(item.value, block.provider, { close: true }));
+      group.appendChild(row);
+      rendered += 1;
+    });
+
+    if (rows.length || !query) modelList.appendChild(group);
+  });
+
+  if (!rendered) {
+    modelList.appendChild(createElement("div", "stream-empty", "Nenhum modelo encontrado."));
+  }
+}
+
+function selectProvider(providerName, options = {}) {
+  if (!Array.from(providerSelect.options).some((option) => option.value === providerName)) return;
+  providerSelect.value = providerName;
+  renderModels("");
+  updateComposerChrome();
+  renderInspector();
+  if (!options.silent) appendFeed("system", "Provider selecionado", providerName);
+  void persistComposerState();
+  renderProviderModal();
+  renderModelModal();
+  if (currentView === "providers") renderView();
+  if (options.close) closeModal();
+}
+
+function selectModel(modelName, providerName, options = {}) {
+  if (providerName && providerSelect.value !== providerName) {
+    providerSelect.value = providerName;
+  }
+  renderModels(modelName);
+  if (Array.from(modelSelect.options).some((option) => option.value === modelName)) {
+    modelSelect.value = modelName;
+  }
+  updateComposerChrome();
+  if (!options.silent) appendFeed("system", "Modelo selecionado", modelName || `auto (${providerSelect.value})`);
+  void persistComposerState();
+  renderProviderModal();
+  renderModelModal();
+  if (currentView === "providers") renderView();
+  if (options.close) closeModal();
+}
+
+function cycleEffort() {
+  const values = Array.from(effortSelect.options).map((option) => option.value);
+  const currentIndex = Math.max(0, values.indexOf(effortSelect.value));
+  effortSelect.value = values[(currentIndex + 1) % values.length] || effortSelect.value;
+  updateComposerChrome();
+  appendFeed("system", "Esforço selecionado", effortSelect.value);
+  void persistComposerState();
+}
+
 function setComposerFromRun(run) {
   if (run.squad && Array.from(squadSelect.options).some((option) => option.value === run.squad)) {
     squadSelect.value = run.squad;
   }
   providerSelect.value = run.provider || snapshot.defaultProvider;
-  renderModels();
+  renderModels(run.model || "");
   modelSelect.value = run.model || "";
   stageSelect.value = run.stage || "full-run";
   effortSelect.value = run.effort || snapshot.defaultEffort;
@@ -304,9 +613,7 @@ function renderInspector() {
         provider.ready ? "ready" : "not ready",
         provider.activeModel || provider.kind,
         () => {
-          providerSelect.value = provider.provider;
-          renderModels();
-          appendFeed("system", "Provider selecionado", provider.provider);
+          selectProvider(provider.provider);
         },
       ),
     );
@@ -372,9 +679,7 @@ function renderHomeView() {
           provider.description,
           provider.activeModel || provider.kind,
           () => {
-            providerSelect.value = provider.provider;
-            renderModels();
-            appendFeed("system", "Provider selecionado", provider.provider);
+            selectProvider(provider.provider);
           },
         ),
       );
@@ -415,23 +720,68 @@ function renderHomeView() {
 }
 
 function renderProvidersView() {
-  const grid = createElement("div", "stream-grid two");
+  const wrapper = createElement("div", "provider-config-screen");
+  const currentProvider = getProviderMeta(providerSelect.value);
+  const currentModelBlock = getModelBlock(providerSelect.value);
+
+  const hero = createElement("section", "provider-hero");
+  const copy = createElement("div", "provider-hero-copy");
+  copy.appendChild(createElement("p", "mini-label", "AI configuration"));
+  copy.appendChild(createElement("h3", "", "Conector de provider e seletor de modelos"));
+  copy.appendChild(createElement("p", "block-copy", "Tudo que decide qual IA roda a próxima execução fica aqui: provider conectado, modelo ativo, binário detectado e override por execução."));
+  hero.appendChild(copy);
+  const heroActions = createElement("div", "provider-hero-actions");
+  heroActions.appendChild(createActionButton("Connect provider", "config-action primary", () => openModal("provider")));
+  heroActions.appendChild(createActionButton("Browse models", "config-action", () => openModal("model")));
+  hero.appendChild(heroActions);
+  wrapper.appendChild(hero);
+
+  const statusGrid = createElement("div", "provider-status-grid");
+  statusGrid.appendChild(createMetaPair("provider atual", providerSelect.value || "auto"));
+  statusGrid.appendChild(createMetaPair("status", currentProvider?.ready ? "conectado" : "precisa configurar"));
+  statusGrid.appendChild(createMetaPair("modelo selecionado", modelSelect.value || currentModelBlock?.activeModel || "auto"));
+  statusGrid.appendChild(createMetaPair("binario", formatCommandBinary(currentProvider?.commandBinary) || currentProvider?.kind || "n/a"));
+  wrapper.appendChild(statusGrid);
+
+  const grid = createElement("div", "provider-connect-grid");
   snapshot.providers.forEach((provider) => {
-    const status = provider.ready ? "ready" : "not ready";
-    grid.appendChild(
-      createStreamCard(
-        provider.provider,
-        provider.description,
-        `${status} · ${provider.kind}\n${provider.activeModel || "provider-default"}`,
-        () => {
-          providerSelect.value = provider.provider;
-          renderModels();
-          appendFeed("system", "Provider selecionado", provider.provider);
-        },
-      ),
-    );
+    const card = createElement("section", `provider-connect-card${provider.provider === providerSelect.value ? " active" : ""}${provider.ready ? " ready" : " warn"}`);
+    const header = createElement("div", "provider-card-head");
+    header.appendChild(createElement("strong", "", provider.provider));
+    header.appendChild(createElement("span", `status-pill ${provider.ready ? "ready" : "warn"}`, providerStatusLabel(provider)));
+    card.appendChild(header);
+    card.appendChild(createElement("p", "provider-copy", provider.description || "Provider disponível no registry local."));
+    const meta = createElement("div", "provider-card-meta");
+    meta.appendChild(createMetaPair("modelo ativo", provider.activeModel || "provider-default"));
+    meta.appendChild(createMetaPair("tipo", provider.kind));
+    meta.appendChild(createMetaPair("binario", formatCommandBinary(provider.commandBinary)));
+    card.appendChild(meta);
+    const actions = createElement("div", "provider-card-actions");
+    actions.appendChild(createActionButton(provider.provider === providerSelect.value ? "Selecionado" : "Usar provider", "ghost tiny", () => selectProvider(provider.provider)));
+    actions.appendChild(createActionButton("Modelos", "ghost tiny", () => { selectProvider(provider.provider, { silent: true }); openModal("model"); }));
+    card.appendChild(actions);
+    grid.appendChild(card);
   });
-  return grid;
+  wrapper.appendChild(grid);
+
+  const models = createElement("section", "model-config-block");
+  const modelHeader = createElement("div", "section-inline");
+  modelHeader.appendChild(createElement("h3", "", `Modelos de ${providerSelect.value || "provider"}`));
+  modelHeader.appendChild(createActionButton("Abrir seletor", "ghost tiny", () => openModal("model")));
+  models.appendChild(modelHeader);
+  const modelGrid = createElement("div", "model-option-grid");
+  modelValuesFor(currentModelBlock).forEach((item) => {
+    const active = item.value === modelSelect.value;
+    const row = createElement("button", `model-option${active ? " active" : ""}`);
+    row.type = "button";
+    row.appendChild(createElement("strong", "", item.label));
+    row.appendChild(createElement("span", "", item.tone));
+    row.addEventListener("click", () => selectModel(item.value, providerSelect.value));
+    modelGrid.appendChild(row);
+  });
+  models.appendChild(modelGrid);
+  wrapper.appendChild(models);
+  return wrapper;
 }
 
 function renderWorkflowsView() {
@@ -549,6 +899,8 @@ function renderView() {
   navButtons.forEach((button) => {
     button.classList.toggle("active", button.dataset.view === currentView);
   });
+  contextColumn.classList.toggle("detail-mode", currentView !== "home");
+  appShell.classList.toggle("detail-context", currentView !== "home");
 }
 
 function renderProviders() {
@@ -578,9 +930,9 @@ function renderSquads() {
   }
 }
 
-function renderModels() {
+function renderModels(preferredModel = modelSelect.value || snapshot?.session?.model || "") {
   modelSelect.innerHTML = "";
-  const providerBlock = snapshot.models.find((provider) => provider.provider === providerSelect.value) || snapshot.models[0];
+  const providerBlock = getModelBlock(providerSelect.value);
   const auto = createElement("option", "", "auto");
   auto.value = "";
   modelSelect.appendChild(auto);
@@ -590,13 +942,14 @@ function renderModels() {
     option.value = model;
     modelSelect.appendChild(option);
   });
-  const savedModel = snapshot.session?.model || "";
-  modelSelect.value = Array.from(modelSelect.options).some((option) => option.value === savedModel) ? savedModel : "";
+  modelSelect.value = Array.from(modelSelect.options).some((option) => option.value === preferredModel) ? preferredModel : "";
   updateComposerChrome();
+  if (!modelModal.hidden) renderModelModal();
 }
 
 function applySnapshot(nextSnapshot) {
   snapshot = nextSnapshot;
+  setLauncherVisible(false);
   workspaceName.textContent = nextSnapshot.workspace.split(/[\\/]/).filter(Boolean).pop() || nextSnapshot.workspace;
   workspacePath.textContent = nextSnapshot.workspace;
   readyCount.textContent = String(nextSnapshot.providers.filter((provider) => provider.ready).length);
@@ -606,7 +959,7 @@ function applySnapshot(nextSnapshot) {
   effortSelect.value = nextSnapshot.session?.effort || nextSnapshot.defaultEffort;
   renderSquads();
   renderProviders();
-  renderModels();
+  renderModels(nextSnapshot.session?.model || "");
   stageSelect.value = nextSnapshot.session?.stage || "full-run";
   workflowInput.value = nextSnapshot.session?.workflowName || "";
   skillsInput.value = Array.isArray(nextSnapshot.session?.focusSkills) ? nextSnapshot.session.focusSkills.join(", ") : "";
@@ -629,6 +982,7 @@ async function refreshSnapshot(loader) {
   } catch (error) {
     appendFeed("error", "Falha ao carregar workspace", error instanceof Error ? error.message : String(error));
     setStatus("error", "error");
+    if (!snapshot) setLauncherVisible(true);
   }
 }
 
@@ -637,6 +991,26 @@ navButtons.forEach((button) => {
     currentView = button.dataset.view;
     renderView();
   });
+});
+
+toggleLeftPanelButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: false, leftCollapsed: !current.leftCollapsed }));
+});
+
+collapseLeftRailButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: false, leftCollapsed: !current.leftCollapsed }));
+});
+
+toggleRightPanelButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: false, rightCollapsed: !current.rightCollapsed }));
+});
+
+collapseRightInspectorButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: false, rightCollapsed: !current.rightCollapsed }));
+});
+
+focusChatButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: !current.focus }));
 });
 
 routeButtons.forEach((button) => {
@@ -648,7 +1022,24 @@ clearFeedButton.addEventListener("click", () => {
   appendFeed("system", "Thread limpa", "A sessao e o workspace foram preservados.");
 });
 
-providerSelect.addEventListener("change", () => { renderModels(); void persistComposerState(); renderInspector(); updateComposerChrome(); });
+providerButton.addEventListener("click", () => openModal("provider"));
+modelButton.addEventListener("click", () => openModal("model"));
+settingsButton.addEventListener("click", () => { currentView = "providers"; renderView(); openModal("provider"); });
+effortButton.addEventListener("click", cycleEffort);
+connectProviderFromModels.addEventListener("click", () => openModal("provider"));
+providerSearch.addEventListener("input", renderProviderModal);
+modelSearch.addEventListener("input", renderModelModal);
+modalBackdrop.addEventListener("click", (event) => {
+  if (event.target === modalBackdrop) closeModal();
+});
+document.querySelectorAll("[data-close-modal]").forEach((button) => {
+  button.addEventListener("click", closeModal);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !modalBackdrop.hidden) closeModal();
+});
+
+providerSelect.addEventListener("change", () => { renderModels(""); void persistComposerState(); renderInspector(); updateComposerChrome(); });
 squadSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
 modelSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
 stageSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
@@ -666,6 +1057,16 @@ briefInput.addEventListener("keydown", (event) => {
 
 chooseFolderButton.addEventListener("click", async () => {
   await refreshSnapshot(() => window.softwareFactoryDesktop.chooseFolder());
+});
+
+launcherChooseFolder.addEventListener("click", async () => {
+  await refreshSnapshot(() => window.softwareFactoryDesktop.chooseFolder());
+});
+
+launcherClearHistory.addEventListener("click", () => {
+  sessionHistory = [];
+  storageKeys.forEach((key) => localStorage.removeItem(key));
+  renderLauncherRecents();
 });
 
 refreshWorkspaceButton.addEventListener("click", async () => {
@@ -766,5 +1167,7 @@ if (!desktopApi) {
   throw new Error("softwareFactoryDesktop bridge unavailable");
 }
 
+applyLayoutState();
+renderLauncherRecents();
 appendFeed("system", "SquadsCli Desktop", "Carregando workspace e preparando a shell visual de execução.");
 await refreshSnapshot(() => desktopApi.getBootstrap());

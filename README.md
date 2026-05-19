@@ -102,7 +102,11 @@ O launcher desktop oferece:
 - views de `Home`, `Providers`, `Workflows`, `Runs`, `Memory` e `Sessions`
 - histórico local de sessões
 - cards clicáveis de providers, workflows e runs
-- composer visual para rodar o motor do software-factory
+- composer visual estilo OpenCode para rodar o motor do software-factory
+- controles visíveis no composer para trocar `Provider`, `Modelo` e `Effort` sem sair do prompt
+- modal de conexão de providers com readiness, modelo ativo, binário e status
+- modal de modelos agrupado por provider, com busca e seleção do modelo de IA da próxima execução
+- view `Providers` com conector, status do runtime e modelos disponíveis por provider
 - interface moderna estilo app desktop
 - workspace persistido entre aberturas
 - execução mais segura com validação de IPC e navegação bloqueada
@@ -356,9 +360,11 @@ Troca rápida dentro do console:
 /provider list
 /provider next
 /provider claude
+/providers
 /model list
 /model sonnet
 /model auto
+/models
 ```
 
 Fluxo mais simples de uso:
@@ -460,6 +466,10 @@ Atalhos da TUI:
 - `Up/Down`: navega no histórico do input
 - `Esc`: limpa o input atual
 - `Ctrl+L`: limpa o feed visual
+- `Ctrl+P`: abre seletor de provider
+- `Ctrl+O`: abre seletor de modelo
+- `Ctrl+J`: abre seletor de squad
+- `Ctrl+K`: abre seletor de stage
 
 As `skills` escolhidas por `--skills` ou `/skills set ...` entram no prompt como foco operacional da rodada, sem sobrescrever o pacote padrão do squad.
 
