@@ -1,6 +1,10 @@
 const storageKeys = ["squadscli-desktop-session-history", "software-factory-desktop-session-history"];
 const layoutStorageKey = "squadscli-desktop-layout";
 
+const launcherOverlay = document.getElementById("launcher-overlay");
+const launcherChooseFolder = document.getElementById("launcher-choose-folder");
+const launcherClearHistory = document.getElementById("launcher-clear-history");
+const launcherRecents = document.getElementById("launcher-recents");
 const appShell = document.querySelector(".app-shell");
 const contextColumn = document.querySelector(".context-column");
 const workspaceName = document.getElementById("workspace-name");
@@ -114,6 +118,7 @@ function loadSessionHistory() {
 
 function persistSessionHistory() {
   localStorage.setItem(storageKeys[0], JSON.stringify(sessionHistory.slice(0, 24)));
+  renderLauncherRecents();
 }
 
 function recordSession(entry) {
@@ -131,6 +136,42 @@ function createElement(tag, className, text) {
   if (className) element.className = className;
   if (typeof text === "string") element.textContent = text;
   return element;
+}
+
+function renderLauncherRecents() {
+  if (!launcherRecents) return;
+  launcherRecents.innerHTML = "";
+
+  if (!sessionHistory.length) {
+    launcherRecents.appendChild(createElement("div", "launcher-empty", "No recent workspaces yet."));
+    return;
+  }
+
+  const seen = new Set();
+  sessionHistory
+    .filter((entry) => {
+      if (!entry.workspace || seen.has(entry.workspace)) return false;
+      seen.add(entry.workspace);
+      return true;
+    })
+    .slice(0, 3)
+    .forEach((entry) => {
+      const button = createElement("button", "launcher-recent", "");
+      button.type = "button";
+      const meta = createElement("span", "", entry.workspace);
+      const badge = createElement("strong", "", entry.provider ? `${entry.provider} ready` : "recent");
+      button.appendChild(meta);
+      button.appendChild(createElement("small", "", `Last opened: ${compactDate(entry.timestamp) || "recently"}`));
+      button.appendChild(badge);
+      button.addEventListener("click", async () => {
+        await refreshSnapshot(() => window.softwareFactoryDesktop.refreshWorkspace(entry.workspace));
+      });
+      launcherRecents.appendChild(button);
+    });
+}
+
+function setLauncherVisible(visible) {
+  launcherOverlay.hidden = !visible;
 }
 
 function appendFeed(kind, title, body) {
@@ -893,6 +934,7 @@ function renderModels(preferredModel = modelSelect.value || snapshot?.session?.m
 
 function applySnapshot(nextSnapshot) {
   snapshot = nextSnapshot;
+  setLauncherVisible(false);
   workspaceName.textContent = nextSnapshot.workspace.split(/[\\/]/).filter(Boolean).pop() || nextSnapshot.workspace;
   workspacePath.textContent = nextSnapshot.workspace;
   readyCount.textContent = String(nextSnapshot.providers.filter((provider) => provider.ready).length);
@@ -925,6 +967,7 @@ async function refreshSnapshot(loader) {
   } catch (error) {
     appendFeed("error", "Falha ao carregar workspace", error instanceof Error ? error.message : String(error));
     setStatus("error", "error");
+    if (!snapshot) setLauncherVisible(true);
   }
 }
 
@@ -991,6 +1034,16 @@ briefInput.addEventListener("keydown", (event) => {
 
 chooseFolderButton.addEventListener("click", async () => {
   await refreshSnapshot(() => window.softwareFactoryDesktop.chooseFolder());
+});
+
+launcherChooseFolder.addEventListener("click", async () => {
+  await refreshSnapshot(() => window.softwareFactoryDesktop.chooseFolder());
+});
+
+launcherClearHistory.addEventListener("click", () => {
+  sessionHistory = [];
+  storageKeys.forEach((key) => localStorage.removeItem(key));
+  renderLauncherRecents();
 });
 
 refreshWorkspaceButton.addEventListener("click", async () => {
@@ -1092,5 +1145,6 @@ if (!desktopApi) {
 }
 
 applyLayoutState();
+renderLauncherRecents();
 appendFeed("system", "SquadsCli Desktop", "Carregando workspace e preparando a shell visual de execução.");
 await refreshSnapshot(() => desktopApi.getBootstrap());

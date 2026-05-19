@@ -9,25 +9,52 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+    <div id="launcher-overlay" class="launcher-overlay">
+      <section class="launcher-window" aria-label="Selecionar workspace">
+        <header class="launcher-titlebar">
+          <strong>SQUADS_CLI</strong>
+          <span>/ launcher</span>
+          <div class="launcher-icons"><span>?</span><span>⚙</span></div>
+        </header>
+        <div class="launcher-card">
+          <div class="launcher-icon">▣</div>
+          <h1>Select Workspace</h1>
+          <p>Choose a workspace directory where squads, artifacts, and memory will be initialized and stored.</p>
+          <button id="launcher-choose-folder" class="launcher-dropzone" type="button">
+            <span class="cloud-icon">☁</span>
+            <strong>DRAG & DROP DIRECTORY</strong>
+            <small>or</small>
+            <em>Browse Filesystem...</em>
+          </button>
+          <div class="launcher-recent-head">
+            <span>Recent Workspaces</span>
+            <button id="launcher-clear-history" type="button">Clear History</button>
+          </div>
+          <div id="launcher-recents" class="launcher-recents"></div>
+        </div>
+        <footer class="launcher-footer"><span>System v2.4.1</span><span>Status: Waiting for input</span></footer>
+      </section>
+    </div>
+
     <div class="app-shell">
       <aside class="session-rail">
         <div class="brand-block">
-          <div class="brand-mark">S</div>
+          <div class="brand-mark">SC</div>
           <div>
             <strong id="workspace-name" class="workspace-name">Carregando...</strong>
-            <span id="workspace-path" class="workspace-path">Aguardando caminho</span>
+            <span class="workspace-version">v2.4.1</span>
           </div>
         </div>
 
-        <button id="choose-folder" class="new-session">Nova sessão</button>
+        <button id="choose-folder" class="new-session">Open</button>
 
         <nav class="sidebar-nav" aria-label="Navegação de contexto">
-          <button class="nav-pill active" data-view="home">Home</button>
-          <button class="nav-pill" data-view="providers">Providers</button>
-          <button class="nav-pill" data-view="workflows">Workflows</button>
-          <button class="nav-pill" data-view="runs">Runs</button>
-          <button class="nav-pill" data-view="memory">Memory</button>
-          <button class="nav-pill" data-view="sessions">Sessions</button>
+          <button class="nav-pill active" data-view="home"><span>▦</span><small>Workspace</small></button>
+          <button class="nav-pill" data-view="providers"><span>⌁</span><small>Squads</small></button>
+          <button class="nav-pill" data-view="workflows"><span>▣</span><small>History</small></button>
+          <button class="nav-pill" data-view="runs"><span>▱</span><small>Library</small></button>
+          <button class="nav-pill" data-view="memory"><span>☷</span><small>Memory</small></button>
+          <button class="nav-pill" data-view="sessions"><span>⚙</span><small>Settings</small></button>
         </nav>
 
         <section class="rail-section">
@@ -45,8 +72,8 @@
       <main class="chat-column">
         <header class="chat-header">
           <div>
-            <p class="eyebrow dim">Sessão</p>
-            <h1>Squad workspace</h1>
+            <p class="eyebrow dim">SQUADS_CLI / root / staging</p>
+            <h1 id="workspace-path">Aguardando caminho</h1>
           </div>
           <div class="layout-controls" aria-label="Controles de layout">
             <button id="toggle-left-panel" class="layout-button" type="button">Left</button>
@@ -68,41 +95,6 @@
         <section class="composer-panel">
           <div class="route-summary" id="current-route">Carregando rota atual...</div>
 
-          <section class="ai-config-panel" aria-label="Configuração de IA">
-            <div class="ai-config-head">
-              <div>
-                <p class="eyebrow dim">AI connection</p>
-                <h2>Provider e modelo da próxima execução</h2>
-              </div>
-              <div class="ai-config-actions">
-                <button id="provider-button" class="config-action primary" type="button"><span>Connect provider</span><strong>⌘P</strong></button>
-                <button id="model-button" class="config-action" type="button"><span>Browse models</span><strong>⌘O</strong></button>
-              </div>
-            </div>
-            <div class="ai-control-grid">
-              <label class="control-tile featured"><span>Provider</span><select id="provider-select"></select><small id="provider-readiness">Aguardando provider</small></label>
-              <label class="control-tile featured"><span>Modelo IA</span><select id="model-select"></select><small id="model-readiness">auto usa o padrão do provider</small></label>
-              <label class="control-tile"><span>Effort</span><select id="effort-select"><option value="lite">lite</option><option value="balanced">balanced</option><option value="deep">deep</option></select><small>Profundidade de raciocínio</small></label>
-            </div>
-          </section>
-
-          <label class="composer-brief">
-            <span class="brief-label-row"><span>Prompt</span><small id="brief-meter">0 caracteres</small></span>
-            <textarea id="brief-input" placeholder="Peça ao squad para construir, revisar, planejar ou corrigir..."></textarea>
-          </label>
-
-          <div class="composer-toolbar">
-            <div class="route-deck" aria-label="Presets de execução">
-              <button type="button" class="route-card active" data-stage="full-run"><span>Build</span><strong>End-to-end</strong></button>
-              <button type="button" class="route-card" data-stage="prd"><span>Plan</span><strong>PRD</strong></button>
-              <button type="button" class="route-card" data-stage="techspec"><span>Spec</span><strong>TechSpec</strong></button>
-              <button type="button" class="route-card" data-stage="tasks"><span>Tasks</span><strong>Backlog</strong></button>
-              <button type="button" class="route-card" data-stage="review"><span>Review</span><strong>Riscos</strong></button>
-              <button type="button" class="route-card" data-stage="autonomy"><span>Auto</span><strong>Ciclo</strong></button>
-            </div>
-            <button id="run-button" class="primary">Rodar agora</button>
-          </div>
-
           <section class="run-config-panel" aria-label="Configuração da rodada">
             <div class="run-config-grid">
               <label><span>Squad</span><select id="squad-select"></select></label>
@@ -122,6 +114,23 @@
             </div>
           </section>
 
+          <label class="composer-brief">
+            <span class="brief-label-row"><span>COMMAND_INPUT</span><small id="brief-meter">0 caracteres</small></span>
+            <textarea id="brief-input" placeholder="Enter prompt or instructions..."></textarea>
+          </label>
+
+          <div class="composer-toolbar">
+            <div class="route-deck" aria-label="Presets de execução">
+              <button type="button" class="route-card active" data-stage="full-run"><span>Build</span><strong>EXEC</strong></button>
+              <button type="button" class="route-card" data-stage="prd"><span>Plan</span><strong>PRD</strong></button>
+              <button type="button" class="route-card" data-stage="techspec"><span>Spec</span><strong>SPEC</strong></button>
+              <button type="button" class="route-card" data-stage="tasks"><span>Tasks</span><strong>TASKS</strong></button>
+              <button type="button" class="route-card" data-stage="review"><span>Review</span><strong>QA</strong></button>
+              <button type="button" class="route-card" data-stage="autonomy"><span>Auto</span><strong>AUTO</strong></button>
+            </div>
+            <button id="run-button" class="primary">EXECUTE</button>
+          </div>
+
           <div class="composer-actions">
             <label class="checkbox-row execution-toggle" id="dry-run-card">
               <input id="dry-run-input" type="checkbox" />
@@ -135,6 +144,30 @@
       </main>
 
       <aside class="context-column">
+        <section class="ai-config-panel" aria-label="Configuração de IA">
+          <div class="ai-config-head">
+            <div>
+              <p class="eyebrow dim">INSPECTOR</p>
+              <h2>Model Config</h2>
+            </div>
+            <button id="model-button" class="config-action" type="button"><span>Browse</span><strong>⌘O</strong></button>
+          </div>
+          <div class="inspector-tabs">
+            <button type="button">Agent Info</button>
+            <button type="button" class="active">Model Config</button>
+            <button type="button">Token Usage</button>
+          </div>
+          <div class="provider-alert"><strong>Provider Runtime</strong><span id="provider-readiness">Aguardando provider</span></div>
+          <div class="ai-control-grid">
+            <label class="control-tile featured"><span>Provider</span><select id="provider-select"></select></label>
+            <label class="control-tile featured"><span>Model</span><select id="model-select"></select><small id="model-readiness">auto usa o padrão do provider</small></label>
+            <label class="control-tile"><span>Computation Effort</span><select id="effort-select"><option value="lite">lite</option><option value="balanced">balanced</option><option value="deep">deep</option></select></label>
+          </div>
+          <div class="ai-config-actions stacked">
+            <button id="provider-button" class="config-action primary" type="button"><span>Connect Provider</span><strong>⌘P</strong></button>
+          </div>
+        </section>
+
         <section class="context-card">
           <div class="panel-header">
             <div>
