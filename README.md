@@ -1,5 +1,9 @@
 # SquadsCli
 
+<p align="center">
+  <img src="assets/cover.png" alt="SquadsCli cover" width="100%" />
+</p>
+
 🚀 Orquestrador do **SquadsCli** para terminal, API, MCP e cockpit web.
 
 Este projeto transforma o runtime de squads em um sistema operacional de entrega com:
