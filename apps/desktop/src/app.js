@@ -1,5 +1,5 @@
 const storageKeys = ["squadscli-desktop-session-history", "software-factory-desktop-session-history"];
-const layoutStorageKey = "squadscli-desktop-layout";
+const layoutStorageKey = "squadscli-desktop-layout-v3";
 
 const launcherOverlay = document.getElementById("launcher-overlay");
 const launcherChooseFolder = document.getElementById("launcher-choose-folder");
@@ -74,12 +74,12 @@ function loadLayoutState() {
   try {
     const value = JSON.parse(localStorage.getItem(layoutStorageKey) || "{}");
     return {
-      leftCollapsed: Boolean(value.leftCollapsed),
-      rightCollapsed: Boolean(value.rightCollapsed),
+      leftCollapsed: value.leftCollapsed !== false,
+      rightCollapsed: value.rightCollapsed !== false,
       focus: Boolean(value.focus),
     };
   } catch {
-    return { leftCollapsed: false, rightCollapsed: false, focus: false };
+    return { leftCollapsed: true, rightCollapsed: true, focus: false };
   }
 }
 
@@ -265,7 +265,7 @@ function getComposerState() {
     workflowName: workflowInput.value.trim(),
     dryRun: dryRunInput.checked,
     focusSkills: parseSkillInput(skillsInput.value),
-    brief: briefInput.value,
+    brief: "",
   };
 }
 
@@ -327,7 +327,7 @@ function updateComposerChrome() {
   const model = modelSelect.value || "auto";
   const workflow = workflowInput.value.trim() || "auto";
   const mode = dryRunInput.checked ? "dry-run" : "live";
-  currentRoute.textContent = `${stageLabel(stageSelect.value)} · ${squadSelect.value || "squad"} · ${providerSelect.value || "provider"} · ${model} · workflow ${workflow} · ${mode}`;
+  currentRoute.textContent = `${stageLabel(stageSelect.value)} · ${providerSelect.value || "provider"} · ${model} · ${workflow} · ${mode}`;
   currentRoute.dataset.mode = mode;
   dryRunCard.classList.toggle("active", dryRunInput.checked);
   routeButtons.forEach((button) => {
@@ -335,17 +335,17 @@ function updateComposerChrome() {
   });
   briefMeter.textContent = `${briefInput.value.trim().length} caracteres`;
   runButton.disabled = isRunning;
-  runButton.textContent = isRunning
-    ? "Executando..."
+  runButton.title = isRunning
+    ? "Executando"
     : dryRunInput.checked
-      ? "Validar preview"
+      ? "Validar preview em dry-run"
       : `Rodar ${stageLabel(stageSelect.value)}`;
+  runButton.textContent = isRunning ? "..." : "↑";
   updateQuickConfig();
 }
 
 function setStage(stage) {
   stageSelect.value = stage;
-  appendFeed("system", "Rota selecionada", `${stageLabel(stage)}: ${getStageDescription(stage)}.`);
   updateComposerChrome();
   void persistComposerState();
 }
@@ -528,7 +528,6 @@ function selectProvider(providerName, options = {}) {
   renderModels("");
   updateComposerChrome();
   renderInspector();
-  if (!options.silent) appendFeed("system", "Provider selecionado", providerName);
   void persistComposerState();
   renderProviderModal();
   renderModelModal();
@@ -545,7 +544,6 @@ function selectModel(modelName, providerName, options = {}) {
     modelSelect.value = modelName;
   }
   updateComposerChrome();
-  if (!options.silent) appendFeed("system", "Modelo selecionado", modelName || `auto (${providerSelect.value})`);
   void persistComposerState();
   renderProviderModal();
   renderModelModal();
@@ -558,7 +556,6 @@ function cycleEffort() {
   const currentIndex = Math.max(0, values.indexOf(effortSelect.value));
   effortSelect.value = values[(currentIndex + 1) % values.length] || effortSelect.value;
   updateComposerChrome();
-  appendFeed("system", "Esforço selecionado", effortSelect.value);
   void persistComposerState();
 }
 
@@ -594,7 +591,6 @@ function renderSidebar() {
         `${entry.provider} · ${entry.stage} · ${compactDate(entry.timestamp)}`,
         () => {
           setComposerFromRun(entry);
-          appendFeed("system", "Sessão restaurada", entry.workflowName || "nova sessão");
         },
       ),
     );
@@ -631,7 +627,7 @@ function renderInspector() {
           () => {
             workflowInput.value = workflow.workflowName;
             stageSelect.value = workflow.currentStage;
-            appendFeed("system", "Workflow carregado", workflow.workflowName);
+            updateComposerChrome();
             void persistComposerState();
           },
         ),
@@ -650,7 +646,7 @@ function renderInspector() {
         memorySource.execution?.taskMemoryExcerpt || memorySource.execution?.sharedMemoryExcerpt || "",
         () => {
           workflowInput.value = memorySource.workflowName;
-          appendFeed("system", "Memory + handoffs", memorySource.execution?.taskMemoryExcerpt || memorySource.execution?.sharedMemoryExcerpt || "");
+          updateComposerChrome();
           void persistComposerState();
         },
       ),
@@ -706,7 +702,7 @@ function renderHomeView() {
           () => {
             workflowInput.value = workflow.workflowName;
             stageSelect.value = workflow.currentStage;
-            appendFeed("system", "Workflow selecionado", workflow.workflowName);
+            updateComposerChrome();
             void persistComposerState();
           },
         ),
@@ -799,7 +795,7 @@ function renderWorkflowsView() {
         () => {
           workflowInput.value = workflow.workflowName;
           stageSelect.value = workflow.currentStage;
-          appendFeed("system", "Workflow carregado", workflow.workflowName);
+          updateComposerChrome();
           void persistComposerState();
         },
       ),
@@ -822,7 +818,6 @@ function renderRunsView() {
         `${summarizeExecution(run.execution)}\n${compactDate(run.updatedAt)}`,
         () => {
           setComposerFromRun(run);
-          appendFeed("system", "Run carregado no composer", run.runId || run.workflowName);
         },
       ),
     );
@@ -846,7 +841,7 @@ function renderMemoryView() {
         `${summarizeExecution(workflow.execution)}\n${excerpt}`,
         () => {
           workflowInput.value = workflow.workflowName;
-          appendFeed("system", "Memória do workflow", excerpt);
+          updateComposerChrome();
           void persistComposerState();
         },
       ),
@@ -869,7 +864,6 @@ function renderSessionsView() {
         `${entry.workspace}\n${compactDate(entry.timestamp)}`,
         () => {
           setComposerFromRun(entry);
-          appendFeed("system", "Sessão restaurada", entry.workflowName || "nova sessão");
         },
       ),
     );
@@ -964,7 +958,7 @@ function applySnapshot(nextSnapshot) {
   workflowInput.value = nextSnapshot.session?.workflowName || "";
   skillsInput.value = Array.isArray(nextSnapshot.session?.focusSkills) ? nextSnapshot.session.focusSkills.join(", ") : "";
   dryRunInput.checked = Boolean(nextSnapshot.session?.dryRun);
-  briefInput.value = nextSnapshot.session?.brief || "";
+  briefInput.value = "";
   updateComposerChrome();
   renderSidebar();
   renderInspector();
@@ -1149,8 +1143,9 @@ runButton.addEventListener("click", async () => {
       focusSkills,
       dryRun: dryRunInput.checked,
     });
-    await persistComposerState();
     briefInput.value = "";
+    updateComposerChrome();
+    await persistComposerState();
     await refreshSnapshot(() => window.softwareFactoryDesktop.refreshWorkspace(snapshot.workspace));
     setStatus("ready", "idle");
   } catch (error) {
@@ -1169,5 +1164,4 @@ if (!desktopApi) {
 
 applyLayoutState();
 renderLauncherRecents();
-appendFeed("system", "SquadsCli Desktop", "Carregando workspace e preparando a shell visual de execução.");
 await refreshSnapshot(() => desktopApi.getBootstrap());

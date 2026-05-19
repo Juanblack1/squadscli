@@ -473,6 +473,21 @@ function truncateText(text: string, maxLength = 92) {
   return text.length <= maxLength ? text : `${text.slice(0, Math.max(0, maxLength - 3))}...`;
 }
 
+function compactWorkspacePath(workspaceDir: string) {
+  const home = process.env.USERPROFILE || process.env.HOME;
+  if (home && workspaceDir.toLowerCase().startsWith(home.toLowerCase())) {
+    return `~${workspaceDir.slice(home.length)}`;
+  }
+  return workspaceDir;
+}
+
+function splitCompactPath(value: string, maxLength: number) {
+  if (value.length <= maxLength) return [value];
+  const first = value.slice(0, maxLength);
+  const second = value.slice(maxLength, maxLength * 2);
+  return [first, second ? truncateText(second, maxLength) : undefined].filter(Boolean) as string[];
+}
+
 function formatSkillSummary(skills: string[]) {
   if (skills.length === 0) {
     return "none";
@@ -1374,6 +1389,7 @@ function MinimalPromptView(props: {
   onInputChange: (value: string) => void;
   onSubmit: () => void;
   completionHint?: string;
+  messages: ConsoleMessage[];
   busy: boolean;
   track: ConsoleTrack;
   model: string;
@@ -1381,32 +1397,64 @@ function MinimalPromptView(props: {
   mcpSummary: string;
 }) {
   const modeLabel = props.session.orchestrationMode === "compozy" ? "compozy" : formatTrackLabel(props.track);
+  const hasMessages = props.messages.length > 0;
+  const inputPlaceholder = hasMessages ? "Continue a tarefa ou use / para comandos" : "Ask anything... \"What should this squad do next?\"";
+  const workspaceRows = splitCompactPath(compactWorkspacePath(props.session.workspaceDir), 70);
 
   return (
-    <Box flexDirection="column" paddingX={1} paddingY={1}>
-      <Text>
-        <Text color="cyanBright" bold>squadscli</Text>
-        <Text color="gray">  </Text>
-        <Text color={props.busy ? "yellowBright" : "greenBright"}>{props.busy ? "running" : "prompt"}</Text>
-        <Text color="gray">  </Text>
-        <Text color="white">{props.session.squad}</Text>
-        <Text color="gray"> / </Text>
-        <Text color={props.providerReady ? "white" : "yellowBright"}>{props.session.provider}</Text>
-        <Text color="gray"> / </Text>
-        <Text color="white">{props.model}</Text>
-      </Text>
-      <Text>
-        <Text color="gray">agent </Text><Text color={modeLabel === "compozy" ? "magentaBright" : "white"}>{modeLabel}</Text>
-        <Text color="gray">  stage </Text><Text color="white">{props.session.stage}</Text>
-        <Text color="gray">  run </Text><Text color={props.session.dryRun ? "yellowBright" : "greenBright"}>{props.session.dryRun ? "dry-run" : "live"}</Text>
-        <Text color="gray">  mcp </Text><Text color="cyanBright">{props.mcpSummary}</Text>
-      </Text>
-      <Box marginTop={1}>
-        <Text color="cyanBright">&gt; </Text>
-        <TextInput value={props.inputValue} onChange={props.onInputChange} onSubmit={() => { props.onSubmit(); }} placeholder="Digite o brief ou / para comandos" />
+    <Box flexDirection="column" paddingX={2} paddingY={1}>
+      {hasMessages ? <ConversationView messages={props.messages} session={props.session} /> : (
+        <Box flexDirection="column" alignItems="center" marginTop={3} marginBottom={2}>
+          <Text color="gray">  ____                        _      ____ _     ___ </Text>
+          <Text color="gray"> / ___|  __ _ _   _  __ _  __| |___ / ___| |   |_ _|</Text>
+          <Text color="white"> \___ \ / _` | | | |/ _` |/ _` / __| |   | |    | | </Text>
+          <Text color="white">  ___) | (_| | |_| | (_| | (_| \__ \ |___| |___ | | </Text>
+          <Text color="gray"> |____/ \__, |\__,_|\__,_|\__,_|___/\____|_____|___|</Text>
+          <Text color="gray">        |___/                                      </Text>
+        </Box>
+      )}
+
+      <Box flexDirection="column" alignItems="center">
+        <Box width={76} flexDirection="column">
+          <Box>
+            <Text color={props.busy ? "yellowBright" : "cyanBright"}>┃</Text>
+            <Text>  </Text>
+            <Text color={props.busy ? "yellowBright" : "white"}>{props.busy ? "... " : ""}</Text>
+            <TextInput value={props.inputValue} onChange={props.onInputChange} onSubmit={() => { props.onSubmit(); }} placeholder={inputPlaceholder} />
+          </Box>
+          <Box marginTop={1} justifyContent="space-between">
+            <Box>
+              <Text color={props.busy ? "yellowBright" : "cyanBright"}>┃</Text>
+              <Text>  </Text>
+              <Text color={props.track === "build" ? "magentaBright" : "gray"}>{formatTrackLabel(props.track)}</Text>
+              <Text color="gray">  </Text>
+              <Text color={props.providerReady ? "white" : "yellowBright"}>{props.model}</Text>
+              <Text color="gray">  </Text>
+              <Text color="gray">{props.session.provider}</Text>
+            </Box>
+            <Text>
+              <Text color="gray">{props.session.squad}</Text>
+              <Text color="gray"> | </Text>
+              <Text color={props.session.dryRun ? "yellowBright" : "greenBright"}>{props.session.dryRun ? "dry-run" : "live"}</Text>
+              <Text color="gray"> | </Text>
+              <Text color={modeLabel === "compozy" ? "magentaBright" : "gray"}>{modeLabel}</Text>
+            </Text>
+          </Box>
+          <Text>
+            <Text color={props.busy ? "yellowBright" : "cyanBright"}>╹</Text>
+            <Text color="gray">──────────────────────────────────────────────────────────────────────────</Text>
+          </Text>
+        </Box>
+        <Box width={76} justifyContent="flex-end" marginTop={1}>
+          <Text color="gray">tab agents</Text>
+          <Text color="gray">  ctrl+p commands</Text>
+        </Box>
+        {props.completionHint ? <Box width={76}><Text color="gray">Tab completa <Text color="cyan">{props.completionHint}</Text></Text></Box> : null}
+        <Box width={76} flexDirection="column" marginTop={4}>
+          {workspaceRows.map((row) => <Text key={row} color="gray">{row}</Text>)}
+          <Text color="gray">squadscli</Text>
+        </Box>
       </Box>
-      {props.completionHint ? <Text color="gray">Tab completa <Text color="cyan">{props.completionHint}</Text></Text> : null}
-      {!props.inputValue.trim() && !props.busy ? <Text color="gray">Ctrl+P provider · Ctrl+O model · Ctrl+J squad · Ctrl+K stage · / opens commands</Text> : null}
     </Box>
   );
 }
@@ -1580,9 +1628,9 @@ function CommandsOverlay(props: { session: SessionState }) {
       </Box>
       <Box marginTop={1} flexDirection="column">
         <Text color="yellowBright">Atalhos</Text>
-        <Text color="gray">Ctrl+G commands · Ctrl+Y session · Ctrl+R run</Text>
+        <Text color="gray">Ctrl+P/Ctrl+G commands · Ctrl+Y session · Ctrl+R run</Text>
         <Text color="gray">Ctrl+J squad menu · Ctrl+K stage menu</Text>
-        <Text color="gray">Ctrl+P provider menu · Ctrl+O model menu</Text>
+        <Text color="gray">Use /provider e /model para configurar IA</Text>
         <Text color="gray">Tab build/plan · Up/Down historico · Esc fecha overlay</Text>
       </Box>
       <Text color="gray">Sessao atual: {props.session.squad} · {props.session.provider} · {props.session.model || "auto"}</Text>
@@ -1767,19 +1815,19 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     if (!selected) return;
 
     if (picker.kind === "squad") {
-      await updateSession((current) => ({ ...current, squad: selected.value }), `Squad definido para ${selected.value}.`);
+      await updateSession((current) => ({ ...current, squad: selected.value }));
     } else if (picker.kind === "provider") {
-      await updateSession((current) => ({ ...current, provider: selected.value as ProviderName, model: undefined }), `Provider definido para ${selected.value}. Use /model para escolher modelo.`);
+      await updateSession((current) => ({ ...current, provider: selected.value as ProviderName, model: undefined }));
     } else if (picker.kind === "model") {
-      await updateSession((current) => ({ ...current, model: selected.value === "auto" ? undefined : selected.value }), `Model definido para ${selected.value}.`);
+      await updateSession((current) => ({ ...current, model: selected.value === "auto" ? undefined : selected.value }));
     } else if (picker.kind === "stage") {
       const stage = selected.value as RunStage;
-      await updateSession((current) => ({ ...current, stage, mode: stageToMode(stage) }), `Stage definido para ${stage}.`);
+      await updateSession((current) => ({ ...current, stage, mode: stageToMode(stage) }));
     } else if (picker.kind === "mode") {
       const mode = selected.value as RunMode;
-      await updateSession((current) => ({ ...current, mode, stage: modeToStage(mode, current.stage) }), `Mode definido para ${mode}.`);
+      await updateSession((current) => ({ ...current, mode, stage: modeToStage(mode, current.stage) }));
     } else if (picker.kind === "effort") {
-      await updateSession((current) => ({ ...current, effort: selected.value as EffortLevel }), `Effort definido para ${selected.value}.`);
+      await updateSession((current) => ({ ...current, effort: selected.value as EffortLevel }));
     }
 
     setPicker(null);
@@ -1796,7 +1844,6 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     setBusy(true);
-    setOverlay("run");
     appendMessage("user", (override?.workflowName ?? session.workflowName) || "novo workflow", normalizedBrief);
 
     try {
@@ -1845,7 +1892,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
 
     if (command.name === "compozy") {
       if (command.argText.toLowerCase() === "off") {
-        await updateSession((current) => ({ ...current, orchestrationMode: "default" }), "Workflow automatico Compozy desligado.");
+        await updateSession((current) => ({ ...current, orchestrationMode: "default" }));
         return;
       }
 
@@ -1880,7 +1927,6 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       if (!command.argText) {
         setSession(nextSession);
         await persistState(nextSession);
-        appendMessage("system", "Fase selecionada", `/${orchestrationCommand.command} usa ${orchestrationCommand.skill}.\nDigite /${orchestrationCommand.command} <brief> para executar esta fase.`);
         return;
       }
 
@@ -1897,7 +1943,6 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
         const nextSession = applyTrack(session, nextTrack);
         setSession(nextSession);
         await persistState(nextSession);
-        appendMessage("system", "Track atualizado", `Track definido para ${formatTrackLabel(nextTrack)}.`);
         return;
       }
 
@@ -1953,11 +1998,10 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       }
 
       if (nextSquad === session.squad) {
-        appendMessage("system", "Squad mantido", `Continuando com ${nextSquad}.`);
         return;
       }
 
-      await updateSession((current) => ({ ...current, squad: nextSquad }), `Squad definido para ${nextSquad}.\n\n${formatSquadList(availableSquads, nextSquad)}`);
+      await updateSession((current) => ({ ...current, squad: nextSquad }));
       return;
     }
 
@@ -1996,13 +2040,13 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       }
 
       if (action === "clear") {
-        await updateSession((current) => ({ ...current, focusSkills: [] }), "Skills focadas limpas.");
+        await updateSession((current) => ({ ...current, focusSkills: [] }));
         return;
       }
 
       if (action === "set") {
         const nextSkills = parseSkillSelection(payload);
-        await updateSession((current) => ({ ...current, focusSkills: nextSkills }), `Skills focadas: ${nextSkills.join(", ") || "none"}`);
+        await updateSession((current) => ({ ...current, focusSkills: nextSkills }));
         return;
       }
 
@@ -2026,11 +2070,10 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       }
 
       if (nextProvider === session.provider) {
-        appendMessage("system", "Provider mantido", `Continuando com ${nextProvider}.`);
         return;
       }
 
-      await updateSession((current) => ({ ...current, provider: nextProvider, model: undefined }), `Provider definido para ${nextProvider}.\nUse /model list para ver os modelos deste provider.`);
+      await updateSession((current) => ({ ...current, provider: nextProvider, model: undefined }));
       return;
     }
 
@@ -2049,13 +2092,13 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
         return;
       }
 
-      await updateSession((current) => ({ ...current, model: nextModel === "auto" ? undefined : nextModel }), `Model definido para ${nextModel}.`);
+      await updateSession((current) => ({ ...current, model: nextModel === "auto" ? undefined : nextModel }));
       return;
     }
 
     if (command.name === "workflow") {
       const nextWorkflow = !command.argText || command.argText === "auto" ? undefined : command.argText;
-      await updateSession((current) => ({ ...current, workflowName: nextWorkflow }), `Workflow definido para ${nextWorkflow || "auto"}.`);
+      await updateSession((current) => ({ ...current, workflowName: nextWorkflow }));
       return;
     }
 
@@ -2070,7 +2113,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
         appendMessage("error", "Effort invalido", EFFORT_VALUES.join(", "));
         return;
       }
-      await updateSession((current) => ({ ...current, effort }), `Effort definido para ${effort}.`);
+      await updateSession((current) => ({ ...current, effort }));
       return;
     }
 
@@ -2085,7 +2128,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
         appendMessage("error", "Mode invalido", MODE_VALUES.join(", "));
         return;
       }
-      await updateSession((current) => ({ ...current, mode, stage: mode === "review" ? "review" : mode === "autonomy" ? "autonomy" : current.stage === "review" || current.stage === "autonomy" ? "full-run" : current.stage }), `Mode definido para ${mode}.`);
+      await updateSession((current) => ({ ...current, mode, stage: mode === "review" ? "review" : mode === "autonomy" ? "autonomy" : current.stage === "review" || current.stage === "autonomy" ? "full-run" : current.stage }));
       return;
     }
 
@@ -2100,7 +2143,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
         appendMessage("error", "Stage invalido", STAGE_VALUES.join(", "));
         return;
       }
-      await updateSession((current) => ({ ...current, stage, mode: stage === "review" ? "review" : stage === "autonomy" ? "autonomy" : "full-run" }), `Stage definido para ${stage}.`);
+      await updateSession((current) => ({ ...current, stage, mode: stage === "review" ? "review" : stage === "autonomy" ? "autonomy" : "full-run" }));
       return;
     }
 
@@ -2110,7 +2153,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
         appendMessage("error", "Uso invalido", "Use /dry-run on ou /dry-run off.");
         return;
       }
-      await updateSession((current) => ({ ...current, dryRun: enabled === "on" }), `Dry-run ${enabled === "on" ? "ativado" : "desativado"}.`);
+      await updateSession((current) => ({ ...current, dryRun: enabled === "on" }));
       return;
     }
 
@@ -2142,10 +2185,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     if (command.name in STAGE_PRESETS) {
       const preset = STAGE_PRESETS[command.name];
       if (!command.argText) {
-        await updateSession(
-          (current) => ({ ...current, mode: preset.mode, stage: preset.stage }),
-          `Preset definido para ${command.name}. Agora o proximo brief direto usa ${preset.stage}.`,
-        );
+        await updateSession((current) => ({ ...current, mode: preset.mode, stage: preset.stage }));
         return;
       }
       await runWorkflow(command.argText, preset);
@@ -2259,7 +2299,6 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       if (session) {
         void updateSession(
           (current) => togglePrimaryTrack(current),
-          `Track definido para ${formatTrackLabel(resolveTrack(togglePrimaryTrack(session)))}.`,
         );
       }
       return;
@@ -2280,8 +2319,8 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       return;
     }
 
-    if (session && providersData && key.ctrl && value === "p") {
-      openPicker("provider");
+    if (key.ctrl && value === "p") {
+      setOverlay((current) => current === "commands" ? "none" : "commands");
       return;
     }
 
@@ -2382,6 +2421,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       onInputChange={setInputValue}
       onSubmit={submit}
       completionHint={completionHint}
+      messages={messages}
       busy={busy}
       track={track}
       model={currentModel}
