@@ -45,10 +45,13 @@ const routeButtons = Array.from(document.querySelectorAll(".route-card"));
 const focusChatButton = document.getElementById("focus-chat");
 const toggleLeftPanelButton = document.getElementById("toggle-left-panel");
 const toggleRightPanelButton = document.getElementById("toggle-right-panel");
+const collapseLeftRailButton = document.getElementById("collapse-left-rail");
+const collapseRightInspectorButton = document.getElementById("collapse-right-inspector");
 const providerButton = document.getElementById("provider-button");
 const modelButton = document.getElementById("model-button");
 const effortButton = document.getElementById("effort-button");
 const settingsButton = document.getElementById("settings-button");
+const providerAlert = document.querySelector(".provider-alert");
 const providerReadiness = document.getElementById("provider-readiness");
 const modelReadiness = document.getElementById("model-readiness");
 const modalBackdrop = document.getElementById("modal-backdrop");
@@ -91,9 +94,11 @@ function applyLayoutState() {
   toggleLeftPanelButton.classList.toggle("active", layoutState.leftCollapsed && !layoutState.focus);
   toggleRightPanelButton.classList.toggle("active", layoutState.rightCollapsed && !layoutState.focus);
   focusChatButton.classList.toggle("active", layoutState.focus);
-  toggleLeftPanelButton.textContent = layoutState.leftCollapsed && !layoutState.focus ? "Show left" : "Left";
-  toggleRightPanelButton.textContent = layoutState.rightCollapsed && !layoutState.focus ? "Show right" : "Right";
+  toggleLeftPanelButton.textContent = layoutState.leftCollapsed && !layoutState.focus ? "Show rail" : "Hide rail";
+  toggleRightPanelButton.textContent = layoutState.rightCollapsed && !layoutState.focus ? "Show inspector" : "Hide inspector";
   focusChatButton.textContent = layoutState.focus ? "Exit focus" : "Focus";
+  collapseLeftRailButton.textContent = layoutState.leftCollapsed && !layoutState.focus ? "Show rail" : "Collapse rail";
+  collapseRightInspectorButton.textContent = layoutState.rightCollapsed && !layoutState.focus ? "Show" : "Collapse";
 }
 
 function updateLayoutState(updater) {
@@ -272,13 +277,21 @@ function getModelBlock(providerName) {
   return snapshot?.models.find((provider) => provider.provider === providerName) || snapshot?.models[0] || null;
 }
 
+function formatCommandBinary(commandBinary) {
+  if (!commandBinary) return "n/a";
+  if (typeof commandBinary === "string") return commandBinary;
+  if (commandBinary.resolvedPath) return commandBinary.resolvedPath;
+  if (commandBinary.binary) return `${commandBinary.binary} (${commandBinary.available ? "found" : "missing"})`;
+  return "runtime";
+}
+
 function updateQuickConfig() {
   const provider = providerSelect.value || snapshot?.defaultProvider || "auto";
   const providerMeta = getProviderMeta(provider);
   const modelBlock = getModelBlock(provider);
   const model = modelSelect.value || "auto";
   providerReadiness.textContent = providerMeta
-    ? `${providerMeta.ready ? "Conectado" : "Precisa configurar"} · ${providerMeta.commandBinary || providerMeta.kind || "runtime"}`
+    ? `${providerMeta.ready ? "Conectado" : "Precisa configurar"} · ${formatCommandBinary(providerMeta.commandBinary) || providerMeta.kind || "runtime"}`
     : "Provider ainda nao carregado";
   modelReadiness.textContent = model === "auto"
     ? `auto usa ${modelBlock?.activeModel || "o padrão do provider"}`
@@ -286,6 +299,7 @@ function updateQuickConfig() {
   effortButton.textContent = `Effort: ${effortSelect.value || snapshot?.defaultEffort || "balanced"}`;
   providerButton?.classList.toggle("not-ready", Boolean(providerMeta && !providerMeta.ready));
   providerButton?.classList.toggle("ready", Boolean(providerMeta?.ready));
+  providerAlert?.classList.toggle("ready", Boolean(providerMeta?.ready));
   modelButton?.classList.toggle("auto", !modelSelect.value);
 }
 
@@ -421,7 +435,7 @@ function renderProviderModal() {
   providerList.innerHTML = "";
   const query = providerSearch.value.trim().toLowerCase();
   const providers = snapshot.providers.filter((provider) => {
-    const text = [provider.provider, provider.description, provider.kind, provider.commandBinary, provider.activeModel]
+    const text = [provider.provider, provider.description, provider.kind, formatCommandBinary(provider.commandBinary), provider.activeModel]
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
@@ -444,7 +458,7 @@ function renderProviderModal() {
     const meta = createElement("div", "modal-meta-grid");
     meta.appendChild(createMetaPair("modelo ativo", provider.activeModel || "provider-default"));
     meta.appendChild(createMetaPair("tipo", provider.kind));
-    meta.appendChild(createMetaPair("binario", provider.commandBinary || "n/a"));
+    meta.appendChild(createMetaPair("binario", formatCommandBinary(provider.commandBinary)));
     meta.appendChild(createMetaPair("status", provider.ready ? "pronto para rodar" : "configure credenciais/binario"));
     row.appendChild(meta);
     row.addEventListener("click", () => selectProvider(provider.provider, { close: true }));
@@ -726,7 +740,7 @@ function renderProvidersView() {
   statusGrid.appendChild(createMetaPair("provider atual", providerSelect.value || "auto"));
   statusGrid.appendChild(createMetaPair("status", currentProvider?.ready ? "conectado" : "precisa configurar"));
   statusGrid.appendChild(createMetaPair("modelo selecionado", modelSelect.value || currentModelBlock?.activeModel || "auto"));
-  statusGrid.appendChild(createMetaPair("binario", currentProvider?.commandBinary || currentProvider?.kind || "n/a"));
+  statusGrid.appendChild(createMetaPair("binario", formatCommandBinary(currentProvider?.commandBinary) || currentProvider?.kind || "n/a"));
   wrapper.appendChild(statusGrid);
 
   const grid = createElement("div", "provider-connect-grid");
@@ -740,7 +754,7 @@ function renderProvidersView() {
     const meta = createElement("div", "provider-card-meta");
     meta.appendChild(createMetaPair("modelo ativo", provider.activeModel || "provider-default"));
     meta.appendChild(createMetaPair("tipo", provider.kind));
-    meta.appendChild(createMetaPair("binario", provider.commandBinary || "n/a"));
+    meta.appendChild(createMetaPair("binario", formatCommandBinary(provider.commandBinary)));
     card.appendChild(meta);
     const actions = createElement("div", "provider-card-actions");
     actions.appendChild(createActionButton(provider.provider === providerSelect.value ? "Selecionado" : "Usar provider", "ghost tiny", () => selectProvider(provider.provider)));
@@ -886,6 +900,7 @@ function renderView() {
     button.classList.toggle("active", button.dataset.view === currentView);
   });
   contextColumn.classList.toggle("detail-mode", currentView !== "home");
+  appShell.classList.toggle("detail-context", currentView !== "home");
 }
 
 function renderProviders() {
@@ -982,7 +997,15 @@ toggleLeftPanelButton.addEventListener("click", () => {
   updateLayoutState((current) => ({ ...current, focus: false, leftCollapsed: !current.leftCollapsed }));
 });
 
+collapseLeftRailButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: false, leftCollapsed: !current.leftCollapsed }));
+});
+
 toggleRightPanelButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: false, rightCollapsed: !current.rightCollapsed }));
+});
+
+collapseRightInspectorButton.addEventListener("click", () => {
   updateLayoutState((current) => ({ ...current, focus: false, rightCollapsed: !current.rightCollapsed }));
 });
 

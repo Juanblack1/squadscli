@@ -46,6 +46,8 @@
           </div>
         </div>
 
+        <button id="collapse-left-rail" class="rail-collapse" type="button">Collapse rail</button>
+
         <button id="choose-folder" class="new-session">Open</button>
 
         <nav class="sidebar-nav" aria-label="Navegação de contexto">
@@ -76,9 +78,9 @@
             <h1 id="workspace-path">Aguardando caminho</h1>
           </div>
           <div class="layout-controls" aria-label="Controles de layout">
-            <button id="toggle-left-panel" class="layout-button" type="button">Left</button>
+            <button id="toggle-left-panel" class="layout-button" type="button">Rail</button>
             <button id="focus-chat" class="layout-button" type="button">Focus</button>
-            <button id="toggle-right-panel" class="layout-button" type="button">Right</button>
+            <button id="toggle-right-panel" class="layout-button" type="button">Inspector</button>
           </div>
           <div class="workspace-strip">
             <span id="default-provider" class="meta-chip">default</span>
@@ -144,6 +146,11 @@
       </main>
 
       <aside class="context-column">
+        <header class="context-topbar">
+          <strong>INSPECTOR</strong>
+          <button id="collapse-right-inspector" class="context-collapse" type="button">Collapse</button>
+        </header>
+
         <section class="ai-config-panel" aria-label="Configuração de IA">
           <div class="ai-config-head">
             <div>
