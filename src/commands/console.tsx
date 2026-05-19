@@ -19,6 +19,7 @@ import { runModelsCommand } from "./models.js";
 import { runProvidersCommand } from "./providers.js";
 import { runSoftwareFactoryCommand } from "./run.js";
 import {
+  COMPOZY_CORE_SKILLS,
   COMPOZY_ORCHESTRATION_PHASES,
   formatCompozyOrchestrationForTerminal,
   formatSquadDetailForTerminal,
@@ -37,12 +38,13 @@ type SessionState = {
   workflowName?: string;
   mode: RunMode;
   stage: RunStage;
+  orchestrationMode: "default" | "compozy";
   focusSkills: string[];
   dryRun: boolean;
 };
 
 type PersistedSessionState = Partial<
-  Pick<SessionState, "squad" | "provider" | "model" | "effort" | "workflowName" | "mode" | "stage" | "focusSkills" | "dryRun">
+  Pick<SessionState, "squad" | "provider" | "model" | "effort" | "workflowName" | "mode" | "stage" | "orchestrationMode" | "focusSkills" | "dryRun">
 >;
 
 type SlashCommand = {
@@ -53,13 +55,32 @@ type SlashCommand = {
 type MessageKind = "system" | "user" | "result" | "error";
 type SidePanel = "squads" | "providers" | "workflows" | "runs" | "skills";
 type ConsoleTrack = "build" | "plan" | "review" | "autonomy";
-type OverlayMode = "none" | "commands" | "session" | "run" | "message";
+type OverlayMode = "none" | "commands" | "session" | "run" | "message" | "picker";
+type PickerKind = "squad" | "provider" | "model" | "stage" | "mode" | "effort";
 type ProviderRuntime = Awaited<ReturnType<typeof runProvidersCommand>>["providers"][number];
 type ModelRuntime = Awaited<ReturnType<typeof runModelsCommand>>["providers"][number];
 
 type CommandSuggestion = {
   command: string;
   description: string;
+};
+
+type PickerOption = {
+  value: string;
+  label: string;
+  description?: string;
+  meta?: string;
+  active?: boolean;
+};
+
+type PickerState = {
+  kind: PickerKind;
+  title: string;
+  subtitle?: string;
+  options: PickerOption[];
+  cursor: number;
+  query: string;
+  emptyText: string;
 };
 
 type ConsoleMessage = {
@@ -105,12 +126,15 @@ const HELP_TEXT = [
 
 const COMMAND_SUGGESTIONS: CommandSuggestion[] = [
   { command: "/compozy", description: "mostra pipeline e skills estilo Compozy" },
+  { command: "/compozy off", description: "desliga workflow automatico Compozy" },
   { command: "/idea", description: "explora ideia antes do PRD" },
   { command: "/prd", description: "gera requisitos de produto" },
   { command: "/techspec", description: "gera desenho tecnico" },
   { command: "/tasks", description: "quebra em tarefas executaveis" },
   { command: "/execute", description: "executa fluxo completo" },
+  { command: "/review", description: "revisa riscos e regressao" },
   { command: "/fix", description: "corrige issues de review" },
+  { command: "/verify", description: "verificacao final com evidencias" },
   { command: "/build", description: "ativa o fluxo padrao de execucao completa" },
   { command: "/plan", description: "ativa o fluxo de planejamento rapido via PRD" },
   { command: "/provider list", description: "lista providers e mostra como trocar" },
@@ -208,12 +232,202 @@ const ORCHESTRATION_COMMANDS = [
   },
 ];
 
+const SOFTWARE_FACTORY_MCP_TOOL_COUNT = 9;
+
 function getOrchestrationCommand(name: string) {
   return ORCHESTRATION_COMMANDS.find((item) => item.command === name);
 }
 
+function getCommandAction(command: SlashCommand) {
+  return command.argText.trim().split(/\s+/)[0]?.toLowerCase() || "";
+}
+
+function shouldShowCommandResult(command: SlashCommand) {
+  if (["help", "commands", "status", "session", "dashboard", "run", "providers", "models", "history"].includes(command.name)) {
+    return false;
+  }
+
+  if (["compozy", "provider", "p", "model", "m", "workflow", "effort", "mode", "stage", "dry-run", "clear", "exit", "quit"].includes(command.name)) {
+    return false;
+  }
+
+  if (getOrchestrationCommand(command.name) && !command.argText) {
+    return false;
+  }
+
+  if (["build", "plan", "review", "autonomy"].includes(command.name) && !command.argText) {
+    return false;
+  }
+
+  if (command.name in STAGE_PRESETS && !command.argText) {
+    return false;
+  }
+
+  if (command.name === "skills") {
+    const action = getCommandAction(command);
+    return action !== "set" && action !== "clear";
+  }
+
+  return true;
+}
+
+function getMcpSkillNames(skills: string[]) {
+  return skills.filter((skill) => skill.toLowerCase().split(/[\s,_-]+/).includes("mcp"));
+}
+
+function formatMcpSummary(skills: string[]) {
+  const mcpSkills = getMcpSkillNames(skills);
+  const suffix = mcpSkills.length > 0 ? ` + ${mcpSkills.length} squad` : "";
+  return `software_factory:${SOFTWARE_FACTORY_MCP_TOOL_COUNT} tools${suffix}`;
+}
+
+function stageToMode(stage: RunStage): RunMode {
+  if (stage === "review") return "review";
+  if (stage === "autonomy") return "autonomy";
+  return "full-run";
+}
+
+function modeToStage(mode: RunMode, currentStage: RunStage): RunStage {
+  if (mode === "review") return "review";
+  if (mode === "autonomy") return "autonomy";
+  return currentStage === "review" || currentStage === "autonomy" ? "full-run" : currentStage;
+}
+
+function pickerCursorFor(options: PickerOption[]) {
+  const activeIndex = options.findIndex((option) => option.active);
+  return Math.max(0, activeIndex);
+}
+
+function getFilteredPickerOptions(picker: PickerState) {
+  const query = picker.query.trim().toLowerCase();
+  if (!query) {
+    return picker.options;
+  }
+
+  return picker.options.filter((option) => {
+    const haystack = [option.label, option.value, option.description || "", option.meta || ""].join(" ");
+    return haystack.toLowerCase().includes(query) || fuzzyMatch(query, haystack);
+  });
+}
+
+function createPickerState(
+  kind: PickerKind,
+  session: SessionState,
+  availableSquads: ReturnType<typeof listAvailableSquadSummaries>,
+  providersData: Awaited<ReturnType<typeof runProvidersCommand>> | null,
+  modelsData: Awaited<ReturnType<typeof runModelsCommand>> | null,
+): PickerState {
+  if (kind === "squad") {
+    const options = availableSquads.map((squad) => ({
+      value: squad.code,
+      label: `${squad.icon} ${squad.code}`,
+      description: squad.name,
+      meta: squad.code === session.squad ? "active" : undefined,
+      active: squad.code === session.squad,
+    }));
+    return { kind, title: "Select squad", subtitle: session.squad, options, cursor: pickerCursorFor(options), query: "", emptyText: "Nenhum squad encontrado." };
+  }
+
+  if (kind === "provider") {
+    const options = (providersData?.providers || []).map((provider) => ({
+      value: provider.provider,
+      label: provider.provider,
+      description: provider.description,
+      meta: `${provider.ready ? "ready" : "not ready"}${provider.activeModel ? ` · ${provider.activeModel}` : ""}`,
+      active: provider.provider === session.provider,
+    }));
+    return { kind, title: "Select provider", subtitle: session.provider, options, cursor: pickerCursorFor(options), query: "", emptyText: "Providers ainda nao carregados." };
+  }
+
+  if (kind === "model") {
+    const choices = modelsData ? getModelChoices(modelsData.providers, session.provider) : ["auto"];
+    const effectiveModel = session.model || "auto";
+    const options = choices.map((model) => ({
+      value: model,
+      label: model,
+      description: model === "auto" ? "usa o modelo ativo do provider" : `modelo para ${session.provider}`,
+      meta: model === effectiveModel ? "active" : undefined,
+      active: model === effectiveModel,
+    }));
+    return { kind, title: "Select model", subtitle: session.provider, options, cursor: pickerCursorFor(options), query: "", emptyText: "Modelos ainda nao carregados." };
+  }
+
+  if (kind === "stage") {
+    const descriptions: Record<RunStage, string> = {
+      "full-run": "execucao ponta a ponta",
+      prd: "planejamento e requisitos",
+      techspec: "arquitetura e contratos",
+      tasks: "tarefas executaveis",
+      review: "revisao e riscos",
+      autonomy: "fechamento autonomo",
+    };
+    const options = STAGE_VALUES.map((stage) => ({
+      value: stage,
+      label: stage,
+      description: descriptions[stage],
+      meta: stage === session.stage ? "active" : undefined,
+      active: stage === session.stage,
+    }));
+    return { kind, title: "Select stage", subtitle: session.stage, options, cursor: pickerCursorFor(options), query: "", emptyText: "Nenhum stage disponivel." };
+  }
+
+  if (kind === "mode") {
+    const descriptions: Record<RunMode, string> = {
+      "full-run": "build, plan, spec e tasks",
+      review: "review/fix/verify",
+      autonomy: "rodada autonoma",
+    };
+    const options = MODE_VALUES.map((mode) => ({
+      value: mode,
+      label: mode,
+      description: descriptions[mode],
+      meta: mode === session.mode ? "active" : undefined,
+      active: mode === session.mode,
+    }));
+    return { kind, title: "Select mode", subtitle: session.mode, options, cursor: pickerCursorFor(options), query: "", emptyText: "Nenhum mode disponivel." };
+  }
+
+  const effortDescriptions: Record<EffortLevel, string> = {
+    lite: "rapido e economico",
+    balanced: "padrao recomendado",
+    deep: "mais analise e contexto",
+  };
+  const options = EFFORT_VALUES.map((effort) => ({
+    value: effort,
+    label: effort,
+    description: effortDescriptions[effort],
+    meta: effort === session.effort ? "active" : undefined,
+    active: effort === session.effort,
+  }));
+  return { kind, title: "Select effort", subtitle: session.effort, options, cursor: pickerCursorFor(options), query: "", emptyText: "Nenhum effort disponivel." };
+}
+
 function formatOrchestrationCommands() {
   return ORCHESTRATION_COMMANDS.map((item) => `/${item.command} (${item.skill})`).join(" -> ");
+}
+
+function getCompozyFocusSkills(current: string[]) {
+  return Array.from(new Set([...COMPOZY_CORE_SKILLS, ...current].map((skill) => skill.trim()).filter(Boolean)));
+}
+
+function decorateCompozyBrief(brief: string) {
+  return [
+    "Execute o workflow Compozy completo no SquadsCli: Idea -> PRD -> TechSpec -> Tasks -> Execute -> Review -> Fix -> Final Verify.",
+    "Use memoria de workflow, artifacts markdown rastreaveis e handoffs claros entre fases.",
+    "Se alguma fase nao for aplicavel, registre o motivo e continue para a proxima fase util.",
+    "",
+    "Brief:",
+    brief,
+  ].join("\n");
+}
+
+function completeInputFromSuggestion(inputValue: string, suggestions: CommandSuggestion[]) {
+  const suggestion = suggestions[0]?.command;
+  if (!suggestion) {
+    return inputValue;
+  }
+
+  return suggestion.includes(" ") ? suggestion : `${suggestion} `;
 }
 
 function parseSlashCommand(line: string): SlashCommand {
@@ -253,6 +467,22 @@ function truncateLines(text: string, maxLines = 12) {
   }
 
   return `${lines.slice(0, maxLines).join("\n")}\n...`;
+}
+
+function truncateText(text: string, maxLength = 92) {
+  return text.length <= maxLength ? text : `${text.slice(0, Math.max(0, maxLength - 3))}...`;
+}
+
+function formatSkillSummary(skills: string[]) {
+  if (skills.length === 0) {
+    return "none";
+  }
+
+  if (skills.length <= 4) {
+    return skills.join(", ");
+  }
+
+  return `${skills.slice(0, 4).join(", ")} +${skills.length - 4}`;
 }
 
 function statusColor(kind: MessageKind) {
@@ -658,6 +888,7 @@ async function persistState(state: SessionState) {
         workflowName: state.workflowName || null,
         mode: state.mode,
         stage: state.stage,
+        orchestrationMode: state.orchestrationMode,
         focusSkills: state.focusSkills,
         dryRun: state.dryRun,
       },
@@ -705,6 +936,7 @@ async function buildInitialState(workspaceDir: string, options?: { ignorePersist
     workflowName: persisted?.workflowName || undefined,
     mode,
     stage,
+    orchestrationMode: persisted?.orchestrationMode === "compozy" ? "compozy" : "default",
     focusSkills: Array.isArray(persisted?.focusSkills) ? persisted.focusSkills.filter((item) => typeof item === "string") : [],
     dryRun: Boolean(persisted?.dryRun),
   };
@@ -1002,30 +1234,179 @@ function CommandResultScreen(props: { message: ConsoleMessage | null }) {
   );
 }
 
+function PromptDock(props: {
+  session: SessionState;
+  track: ConsoleTrack;
+  model: string;
+  providerReady: boolean;
+  mcpSummary: string;
+  busy: boolean;
+}) {
+  const modeLabel = props.session.orchestrationMode === "compozy" ? "compozy" : formatTrackLabel(props.track);
+
+  return (
+    <Box flexDirection="column">
+      <Text>
+        <Text color="cyanBright" bold>squadscli</Text>
+        <Text color="gray">  </Text>
+        <Text color={props.busy ? "yellowBright" : "greenBright"}>{props.busy ? "running" : "prompt"}</Text>
+        <Text color="gray">  </Text>
+        <Text color="white">{props.session.squad}</Text>
+        <Text color="gray"> / </Text>
+        <Text color={props.providerReady ? "white" : "yellowBright"}>{props.session.provider}</Text>
+        <Text color="gray"> / </Text>
+        <Text color="white">{props.model}</Text>
+      </Text>
+      <Text>
+        <Text color="gray">agent </Text><Text color={modeLabel === "compozy" ? "magentaBright" : "white"}>{modeLabel}</Text>
+        <Text color="gray">  stage </Text><Text color="white">{props.session.stage}</Text>
+        <Text color="gray">  run </Text><Text color={props.session.dryRun ? "yellowBright" : "greenBright"}>{props.session.dryRun ? "dry-run" : "live"}</Text>
+        <Text color="gray">  mcp </Text><Text color="cyanBright">{props.mcpSummary}</Text>
+      </Text>
+    </Box>
+  );
+}
+
+function ModalFrame(props: { title: string; subtitle?: string; children: React.ReactNode }) {
+  return (
+    <Box flexDirection="column" width={84} borderStyle="round" borderColor="magenta" paddingX={1} paddingY={0}>
+      <Box justifyContent="space-between">
+        <Text color="magentaBright" bold>{props.title}</Text>
+        {props.subtitle ? <Text color="gray">{truncateText(props.subtitle, 48)}</Text> : null}
+      </Box>
+      <Box marginTop={1} flexDirection="column">
+        {props.children}
+      </Box>
+      <Box marginTop={1}>
+        <Text color="gray">Esc fecha · Enter confirma · digite para filtrar</Text>
+      </Box>
+    </Box>
+  );
+}
+
+function ModalScreen(props: {
+  title: string;
+  subtitle?: string;
+  children: React.ReactNode;
+  session: SessionState;
+  track: ConsoleTrack;
+  model: string;
+  providerReady: boolean;
+  mcpSummary: string;
+  busy: boolean;
+}) {
+  return (
+    <Box flexDirection="column" paddingX={1} paddingY={1}>
+      <PromptDock
+        session={props.session}
+        track={props.track}
+        model={props.model}
+        providerReady={props.providerReady}
+        mcpSummary={props.mcpSummary}
+        busy={props.busy}
+      />
+      <Box marginTop={1}>
+        <ModalFrame title={props.title} subtitle={props.subtitle}>{props.children}</ModalFrame>
+      </Box>
+    </Box>
+  );
+}
+
+function PickerOverlay(props: { picker: PickerState }) {
+  const filteredOptions = getFilteredPickerOptions(props.picker);
+  const cursor = Math.min(props.picker.cursor, Math.max(0, filteredOptions.length - 1));
+
+  if (props.picker.options.length === 0) {
+    return <Text color="gray">{props.picker.emptyText}</Text>;
+  }
+
+  if (filteredOptions.length === 0) {
+    return (
+      <Box flexDirection="column">
+        <Text color="gray">filter </Text>
+        <Text color="white">{props.picker.query || "type to filter"}</Text>
+        <Box marginTop={1}>
+          <Text color="yellowBright">Nenhum item encontrado.</Text>
+        </Box>
+      </Box>
+    );
+  }
+
+  const maxVisible = 10;
+  const maxStart = Math.max(0, filteredOptions.length - maxVisible);
+  const start = Math.min(Math.max(0, cursor - 4), maxStart);
+  const visible = filteredOptions.slice(start, start + maxVisible);
+
+  return (
+    <Box flexDirection="column">
+      <Box marginBottom={1}>
+        <Text color="gray">filter </Text>
+        <Text color="white">{props.picker.query || "type to filter"}</Text>
+        <Text color="gray">  {filteredOptions.length}/{props.picker.options.length}</Text>
+      </Box>
+      {start > 0 ? <Text color="gray">... {start} above</Text> : null}
+      {visible.map((option, index) => {
+        const realIndex = start + index;
+        const focused = realIndex === cursor;
+        const marker = focused ? ">" : option.active ? "*" : " ";
+        const rowTone = focused ? "cyanBright" : option.active ? "magentaBright" : "white";
+        return (
+          <Text key={`${props.picker.kind}-${option.value}`}>
+            <Text color={focused ? "cyanBright" : option.active ? "magentaBright" : "gray"}>{marker}</Text>
+            <Text color="gray"> {String(realIndex + 1).padStart(2, "0")} </Text>
+            <Text color={rowTone} bold={focused}>{truncateText(option.label, 28)}</Text>
+            {option.meta ? <Text color={option.meta.includes("not ready") ? "yellowBright" : "green"}>  {option.meta}</Text> : null}
+            {option.description ? <Text color="gray">  {truncateText(option.description, 34)}</Text> : null}
+          </Text>
+        );
+      })}
+      {start + maxVisible < filteredOptions.length ? <Text color="gray">... {filteredOptions.length - start - maxVisible} below</Text> : null}
+      <Box marginTop={1}>
+        <Text color="gray">Up/Down move · Enter select · Backspace edit filter · Esc cancel</Text>
+      </Box>
+    </Box>
+  );
+}
+
 function MinimalPromptView(props: {
   session: SessionState;
   inputValue: string;
   onInputChange: (value: string) => void;
   onSubmit: () => void;
-  suggestions: CommandSuggestion[];
+  completionHint?: string;
   busy: boolean;
   track: ConsoleTrack;
   model: string;
+  providerReady: boolean;
+  mcpSummary: string;
 }) {
+  const modeLabel = props.session.orchestrationMode === "compozy" ? "compozy" : formatTrackLabel(props.track);
+
   return (
     <Box flexDirection="column" paddingX={1} paddingY={1}>
       <Text>
-        <Text color={props.busy ? "yellowBright" : "greenBright"}>{props.busy ? "running" : "ready"}</Text>
+        <Text color="cyanBright" bold>squadscli</Text>
+        <Text color="gray">  </Text>
+        <Text color={props.busy ? "yellowBright" : "greenBright"}>{props.busy ? "running" : "prompt"}</Text>
         <Text color="gray">  </Text>
         <Text color="white">{props.session.squad}</Text>
-        <Text color="gray"> · {props.session.provider} · {props.model} · {props.session.dryRun ? "dry-run" : "live"} · {formatTrackLabel(props.track)}</Text>
+        <Text color="gray"> / </Text>
+        <Text color={props.providerReady ? "white" : "yellowBright"}>{props.session.provider}</Text>
+        <Text color="gray"> / </Text>
+        <Text color="white">{props.model}</Text>
+      </Text>
+      <Text>
+        <Text color="gray">agent </Text><Text color={modeLabel === "compozy" ? "magentaBright" : "white"}>{modeLabel}</Text>
+        <Text color="gray">  stage </Text><Text color="white">{props.session.stage}</Text>
+        <Text color="gray">  run </Text><Text color={props.session.dryRun ? "yellowBright" : "greenBright"}>{props.session.dryRun ? "dry-run" : "live"}</Text>
+        <Text color="gray">  mcp </Text><Text color="cyanBright">{props.mcpSummary}</Text>
       </Text>
       <Box marginTop={1}>
-        <Text color="cyanBright">› </Text>
+        <Text color="cyanBright">&gt; </Text>
         <TextInput value={props.inputValue} onChange={props.onInputChange} onSubmit={() => { props.onSubmit(); }} placeholder="Digite o brief ou / para comandos" />
       </Box>
-      {props.inputValue.trim().startsWith("/") ? <SuggestionList suggestions={props.suggestions} /> : null}
-      {!props.inputValue.trim() && !props.busy ? <Text color="gray">/help comandos · /compozy fluxo · Ctrl+G comandos · Ctrl+Y sessao · Ctrl+R run</Text> : null}
+      {props.completionHint ? <Text color="gray">Tab completa <Text color="cyan">{props.completionHint}</Text></Text> : null}
+      {!props.inputValue.trim() && !props.busy ? <Text color="gray">Ctrl+P provider · Ctrl+O model · Ctrl+J squad · Ctrl+K stage · / opens commands</Text> : null}
     </Box>
   );
 }
@@ -1133,9 +1514,9 @@ function findPrimaryExecution(
 function RunMonitorView(props: { execution: Awaited<ReturnType<typeof listRecentRuns>>[number]["execution"] | null; busy: boolean }) {
   if (!props.execution) {
     return (
-      <Panel title="Run" subtitle="empty" tone="muted">
+      <Box flexDirection="column">
         <Text color="gray">Execute um brief para ver o monitor.</Text>
-      </Panel>
+      </Box>
     );
   }
 
@@ -1149,7 +1530,8 @@ function RunMonitorView(props: { execution: Awaited<ReturnType<typeof listRecent
   const progressBar = makeProgressBar(completed, total);
 
   return (
-    <Panel title="Run" subtitle={`${props.execution.workflowName}`} tone={props.execution.status === "failed" ? "warning" : props.execution.status === "completed" ? "success" : "accent"}>
+    <Box flexDirection="column">
+      <Text color="cyanBright" bold>{props.execution.workflowName}</Text>
       <Box flexDirection="row" gap={2}>
         <Text color="gray">stage:</Text><Text>{props.execution.stage}</Text>
         <Text color="gray">│p:</Text><Text>{props.execution.provider}</Text>
@@ -1176,13 +1558,13 @@ function RunMonitorView(props: { execution: Awaited<ReturnType<typeof listRecent
           </Text>
         ))}
       </Box>
-    </Panel>
+    </Box>
   );
 }
 
 function CommandsOverlay(props: { session: SessionState }) {
   return (
-    <Panel title="Commands" subtitle="guia rapido" tone="accent">
+    <Box flexDirection="column">
       <Text color="gray">{"Fluxo principal: provider -> model -> brief -> Enter"}</Text>
       <Box marginTop={1} flexDirection="column">
         {[
@@ -1199,11 +1581,12 @@ function CommandsOverlay(props: { session: SessionState }) {
       <Box marginTop={1} flexDirection="column">
         <Text color="yellowBright">Atalhos</Text>
         <Text color="gray">Ctrl+G commands · Ctrl+Y session · Ctrl+R run</Text>
-        <Text color="gray">Ctrl+J/K squad · Ctrl+P provider · Ctrl+O model</Text>
+        <Text color="gray">Ctrl+J squad menu · Ctrl+K stage menu</Text>
+        <Text color="gray">Ctrl+P provider menu · Ctrl+O model menu</Text>
         <Text color="gray">Tab build/plan · Up/Down historico · Esc fecha overlay</Text>
       </Box>
       <Text color="gray">Sessao atual: {props.session.squad} · {props.session.provider} · {props.session.model || "auto"}</Text>
-    </Panel>
+    </Box>
   );
 }
 
@@ -1214,7 +1597,7 @@ function SessionOverlay(props: {
   modelsData: Awaited<ReturnType<typeof runModelsCommand>> | null;
 }) {
   return (
-    <Panel title="Session" subtitle="trocas rapidas" tone="warning">
+    <Box flexDirection="column">
       <SidebarSession state={props.session} />
       <Box marginTop={1} flexDirection="column">
         <Text color="yellowBright">Squads</Text>
@@ -1228,7 +1611,7 @@ function SessionOverlay(props: {
       <Box marginTop={1}>
         <ProviderModelQuickPicker session={props.session} providersData={props.providersData} modelsData={props.modelsData} />
       </Box>
-    </Panel>
+    </Box>
   );
 }
 
@@ -1239,10 +1622,11 @@ function SidebarSession({ state }: { state: SessionState }) {
     ["Model", state.model || "auto"],
     ["Stage", state.stage],
     ["Mode", state.mode],
+    ["Workflow Mode", state.orchestrationMode],
     ["Workflow", state.workflowName || "auto"],
     ["Effort", state.effort],
     ["Run Mode", state.dryRun ? "dry-run" : "live"],
-    ["Skills", state.focusSkills.join(", ") || "none"],
+    ["Skills", formatSkillSummary(state.focusSkills)],
   ] as const;
 
   return (
@@ -1309,10 +1693,12 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
   const [squadRevision, setSquadRevision] = useState(0);
+  const [picker, setPicker] = useState<PickerState | null>(null);
   const nextId = useRef(1);
   const availableSquads = useMemo(() => listAvailableSquadSummaries(workspaceDir), [squadRevision, workspaceDir]);
   const track = session ? resolveTrack(session) : "build";
   const suggestions = session ? getInputSuggestions(inputValue, session, availableSquads, providersData, modelsData) : [];
+  const completionHint = inputValue.trim().startsWith("/") ? suggestions[0]?.command : undefined;
   const promptRecipes = session ? getPromptRecipes(track, session.squad) : [];
   const latestMessage = messages[messages.length - 1] || null;
   const primaryExecution = useMemo(() => findPrimaryExecution(workflows, recentRuns), [recentRuns, workflows]);
@@ -1368,7 +1754,39 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
   }, [appendMessage, session]);
 
-  const runWorkflow = useCallback(async (brief: string, override?: { mode?: RunMode; stage?: RunStage }) => {
+  const openPicker = useCallback((kind: PickerKind) => {
+    if (!session) return;
+    setPicker(createPickerState(kind, session, availableSquads, providersData, modelsData));
+    setOverlay("picker");
+  }, [availableSquads, modelsData, providersData, session]);
+
+  const applyPickerSelection = useCallback(async () => {
+    if (!session || !picker) return;
+    const filteredOptions = getFilteredPickerOptions(picker);
+    const selected = filteredOptions[Math.min(picker.cursor, Math.max(0, filteredOptions.length - 1))];
+    if (!selected) return;
+
+    if (picker.kind === "squad") {
+      await updateSession((current) => ({ ...current, squad: selected.value }), `Squad definido para ${selected.value}.`);
+    } else if (picker.kind === "provider") {
+      await updateSession((current) => ({ ...current, provider: selected.value as ProviderName, model: undefined }), `Provider definido para ${selected.value}. Use /model para escolher modelo.`);
+    } else if (picker.kind === "model") {
+      await updateSession((current) => ({ ...current, model: selected.value === "auto" ? undefined : selected.value }), `Model definido para ${selected.value}.`);
+    } else if (picker.kind === "stage") {
+      const stage = selected.value as RunStage;
+      await updateSession((current) => ({ ...current, stage, mode: stageToMode(stage) }), `Stage definido para ${stage}.`);
+    } else if (picker.kind === "mode") {
+      const mode = selected.value as RunMode;
+      await updateSession((current) => ({ ...current, mode, stage: modeToStage(mode, current.stage) }), `Mode definido para ${mode}.`);
+    } else if (picker.kind === "effort") {
+      await updateSession((current) => ({ ...current, effort: selected.value as EffortLevel }), `Effort definido para ${selected.value}.`);
+    }
+
+    setPicker(null);
+    setOverlay("none");
+  }, [picker, session, updateSession]);
+
+  const runWorkflow = useCallback(async (brief: string, override?: { mode?: RunMode; stage?: RunStage; focusSkills?: string[]; workflowName?: string }) => {
     if (!session) return;
 
     const normalizedBrief = brief.trim();
@@ -1379,13 +1797,15 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
 
     setBusy(true);
     setOverlay("run");
-    appendMessage("user", session.workflowName || "novo workflow", normalizedBrief);
+    appendMessage("user", (override?.workflowName ?? session.workflowName) || "novo workflow", normalizedBrief);
 
     try {
+      const shouldDecorate = session.orchestrationMode === "compozy" && !override;
+      const nextFocusSkills = override?.focusSkills || (shouldDecorate ? getCompozyFocusSkills(session.focusSkills) : session.focusSkills);
       const result = await runSoftwareFactoryCommand({
-        name: session.workflowName,
+        name: override?.workflowName ?? session.workflowName,
         squad: session.squad,
-        brief: normalizedBrief,
+        brief: shouldDecorate ? decorateCompozyBrief(normalizedBrief) : normalizedBrief,
         workspaceDir: session.workspaceDir,
         mode: override?.mode || session.mode,
         stage: override?.stage || session.stage,
@@ -1393,7 +1813,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
         model: session.model,
         provider: session.provider,
         dryRun: session.dryRun,
-        focusSkills: session.focusSkills,
+        focusSkills: nextFocusSkills,
       });
       appendMessage("result", `Run ${result.runId}`, formatJson(result));
       await reloadSurfaceData();
@@ -1424,11 +1844,33 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (command.name === "compozy") {
-      appendMessage(
-        "system",
-        "Orquestracao Compozy-like",
-        `${formatOrchestrationCommands()}\n\n${formatCompozyOrchestrationForTerminal()}\n\nUse /idea <brief> para comecar ou pule para /prd, /techspec, /tasks, /execute, /review, /fix ou /verify.`,
-      );
+      if (command.argText.toLowerCase() === "off") {
+        await updateSession((current) => ({ ...current, orchestrationMode: "default" }), "Workflow automatico Compozy desligado.");
+        return;
+      }
+
+      const nextSession = {
+        ...session,
+        orchestrationMode: "compozy" as const,
+        mode: "full-run" as RunMode,
+        stage: "full-run" as RunStage,
+        workflowName: session.workflowName || "compozy",
+        focusSkills: getCompozyFocusSkills(session.focusSkills),
+      };
+      setSession(nextSession);
+      await persistState(nextSession);
+
+      if (command.argText) {
+        await runWorkflow(decorateCompozyBrief(command.argText), {
+          mode: "full-run",
+          stage: "full-run",
+          focusSkills: nextSession.focusSkills,
+          workflowName: nextSession.workflowName,
+        });
+        return;
+      }
+
+      appendMessage("system", "Compozy ligado", `${formatOrchestrationCommands()}\n\n${formatCompozyOrchestrationForTerminal()}\n\nA partir de agora, briefs diretos usam o workflow Compozy automaticamente. Use /compozy off para desligar.`);
       return;
     }
 
@@ -1468,7 +1910,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       const squadRest = squadRestParts.join(" ").trim();
 
       if (!squadAction || squadAction === "list" || squadAction === "ls") {
-        appendMessage("system", "Squads", `${formatSquadListForTerminal(availableSquads, session.squad)}\n\nUse /squad show para ver agentes e pipeline. Use /squad create <code> <nome> para criar.`);
+        openPicker("squad");
         return;
       }
 
@@ -1520,17 +1962,17 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (command.name === "squads") {
-      appendMessage("system", "Squads", `${formatSquadListForTerminal(availableSquads, session.squad)}\n\nUse /squad show ou /squad create <code> <nome>.`);
+      openPicker("squad");
       return;
     }
 
     if (command.name === "providers") {
-      setOverlay("session");
+      openPicker("provider");
       return;
     }
 
     if (command.name === "models") {
-      setOverlay("session");
+      openPicker("model");
       return;
     }
 
@@ -1573,7 +2015,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       const selection = resolveProviderInput(command.argText, session.provider, providers);
 
       if (selection.action === "list") {
-        setOverlay("session");
+        openPicker("provider");
         return;
       }
 
@@ -1597,7 +2039,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       const selection = resolveModelInput(command.argText, session.model, choices);
 
       if (selection.action === "list") {
-        setOverlay("session");
+        openPicker("model");
         return;
       }
 
@@ -1618,6 +2060,11 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (command.name === "effort") {
+      if (!command.argText) {
+        openPicker("effort");
+        return;
+      }
+
       const effort = command.argText as EffortLevel;
       if (!EFFORT_VALUES.includes(effort)) {
         appendMessage("error", "Effort invalido", EFFORT_VALUES.join(", "));
@@ -1628,6 +2075,11 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (command.name === "mode") {
+      if (!command.argText) {
+        openPicker("mode");
+        return;
+      }
+
       const mode = command.argText as RunMode;
       if (!MODE_VALUES.includes(mode)) {
         appendMessage("error", "Mode invalido", MODE_VALUES.join(", "));
@@ -1638,6 +2090,11 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (command.name === "stage") {
+      if (!command.argText) {
+        openPicker("stage");
+        return;
+      }
+
       const stage = command.argText as RunStage;
       if (!STAGE_VALUES.includes(stage)) {
         appendMessage("error", "Stage invalido", STAGE_VALUES.join(", "));
@@ -1696,7 +2153,7 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     appendMessage("error", "Comando desconhecido", `/${command.name}`);
-  }, [appendMessage, availableSquads, exit, modelsData, providersData, recentRuns, reloadSurfaceData, runWorkflow, session, skills, updateSession, workflows, workspaceDir]);
+  }, [appendMessage, availableSquads, exit, modelsData, openPicker, providersData, recentRuns, reloadSurfaceData, runWorkflow, session, skills, updateSession, workflows, workspaceDir]);
 
   const submit = useCallback(async () => {
     const value = inputValue.trim();
@@ -1709,10 +2166,11 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     setInputValue("");
 
     if (value.startsWith("/")) {
+      const command = parseSlashCommand(value);
       setBusy(true);
       try {
         await handleSlashCommand(value);
-        setOverlay((current) => current === "none" ? "message" : current);
+        setOverlay((current) => current === "none" && shouldShowCommandResult(command) ? "message" : current);
       } catch (error) {
         appendMessage("error", "Falha no comando", error instanceof Error ? error.message : String(error));
         setOverlay("message");
@@ -1728,10 +2186,48 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
   useInput((value, key) => {
     if (key.escape) {
       if (overlay !== "none") {
+        setPicker(null);
         setOverlay("none");
         return;
       }
       setInputValue("");
+      return;
+    }
+
+    if (overlay === "picker" && picker) {
+      if (key.upArrow || key.leftArrow) {
+        setPicker((current) => current && getFilteredPickerOptions(current).length > 0 ? { ...current, cursor: Math.max(0, current.cursor - 1) } : current);
+        return;
+      }
+
+      if (key.downArrow || key.rightArrow) {
+        setPicker((current) => {
+          if (!current) return current;
+          const maxCursor = Math.max(0, getFilteredPickerOptions(current).length - 1);
+          return { ...current, cursor: Math.min(maxCursor, current.cursor + 1) };
+        });
+        return;
+      }
+
+      if (key.return) {
+        void applyPickerSelection();
+        return;
+      }
+
+      if (key.backspace || key.delete) {
+        setPicker((current) => current ? { ...current, query: current.query.slice(0, -1), cursor: 0 } : current);
+        return;
+      }
+
+      if (!key.ctrl && value && value.length === 1 && /[\w\s.-]/.test(value)) {
+        setPicker((current) => current ? { ...current, query: `${current.query}${value}`, cursor: 0 } : current);
+        return;
+      }
+
+      return;
+    }
+
+    if (overlay !== "none") {
       return;
     }
 
@@ -1755,6 +2251,11 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (key.tab) {
+      if (inputValue.trim().startsWith("/") && suggestions.length > 0) {
+        setInputValue(completeInputFromSuggestion(inputValue, suggestions));
+        return;
+      }
+
       if (session) {
         void updateSession(
           (current) => togglePrimaryTrack(current),
@@ -1770,36 +2271,22 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
     }
 
     if (session && key.ctrl && value === "j") {
-      void updateSession(
-        (current) => ({ ...current, squad: cycleSquad(current.squad, 1, availableSquads) }),
-        `Squad definido para ${cycleSquad(session.squad, 1, availableSquads)}.`,
-      );
+      openPicker("squad");
       return;
     }
 
     if (session && key.ctrl && value === "k") {
-      void updateSession(
-        (current) => ({ ...current, squad: cycleSquad(current.squad, -1, availableSquads) }),
-        `Squad definido para ${cycleSquad(session.squad, -1, availableSquads)}.`,
-      );
+      openPicker("stage");
       return;
     }
 
     if (session && providersData && key.ctrl && value === "p") {
-      const nextProvider = cycleProvider(session.provider, 1, providersData.providers);
-      void updateSession(
-        (current) => ({ ...current, provider: nextProvider, model: undefined }),
-        `Provider definido para ${nextProvider}. Use /model list para ver os modelos deste provider.`,
-      );
+      openPicker("provider");
       return;
     }
 
     if (session && modelsData && key.ctrl && value === "o") {
-      const nextModel = cycleModel(session.model, 1, getModelChoices(modelsData.providers, session.provider));
-      void updateSession(
-        (current) => ({ ...current, model: nextModel === "auto" ? undefined : nextModel }),
-        `Model definido para ${nextModel}.`,
-      );
+      openPicker("model");
       return;
     }
 
@@ -1840,33 +2327,52 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
   }
 
   const currentModel = formatCurrentModel(session, modelsData);
+  const providerReady = providersData?.providers.find((provider) => provider.provider === session.provider)?.ready ?? false;
+  const mcpSummary = formatMcpSummary(skills);
+  const modalContext = { session, track, model: currentModel, providerReady, mcpSummary, busy };
 
   if (overlay === "commands") {
     return (
-      <TemporaryScreen title="Commands" subtitle="guia rapido">
+      <ModalScreen title="Commands" subtitle="guia rapido" {...modalContext}>
         <CommandsOverlay session={session} />
-      </TemporaryScreen>
+      </ModalScreen>
     );
   }
 
   if (overlay === "session") {
     return (
-      <TemporaryScreen title="Session" subtitle={`${session.squad} · ${session.provider} · ${currentModel}`}>
+      <ModalScreen title="Session" subtitle={`${session.squad} · ${session.provider} · ${currentModel}`} {...modalContext}>
         <SessionOverlay session={session} squads={availableSquads} providersData={providersData} modelsData={modelsData} />
-      </TemporaryScreen>
+      </ModalScreen>
     );
   }
 
   if (overlay === "run") {
     return (
-      <TemporaryScreen title="Run" subtitle={busy ? "executando" : "monitor"}>
+      <ModalScreen title="Run" subtitle={busy ? "executando" : "monitor"} {...modalContext}>
         <RunMonitorView execution={primaryExecution} busy={busy} />
-      </TemporaryScreen>
+      </ModalScreen>
+    );
+  }
+
+  if (overlay === "picker") {
+    return (
+      <ModalScreen title={picker?.title || "Select"} subtitle={picker?.subtitle} {...modalContext}>
+        {picker ? <PickerOverlay picker={picker} /> : <Text color="gray">Menu indisponivel.</Text>}
+      </ModalScreen>
     );
   }
 
   if (overlay === "message") {
-    return <CommandResultScreen message={latestMessage} />;
+    const messageTitle = latestMessage?.title || "SquadsCli";
+    const messageSubtitle = latestMessage ? `${latestMessage.kind} · ${formatClock(latestMessage.createdAt)}` : undefined;
+    return (
+      <ModalScreen title={messageTitle} subtitle={messageSubtitle} {...modalContext}>
+        {latestMessage
+          ? <Text color={latestMessage.kind === "error" ? "red" : "gray"}>{truncateLines(latestMessage.body, latestMessage.kind === "result" ? 12 : 16)}</Text>
+          : <Text color="gray">Nenhum resultado ainda.</Text>}
+      </ModalScreen>
+    );
   }
 
   return (
@@ -1875,10 +2381,12 @@ function ConsoleApp({ workspaceDir, preferredSquad }: { workspaceDir: string; pr
       inputValue={inputValue}
       onInputChange={setInputValue}
       onSubmit={submit}
-      suggestions={suggestions}
+      completionHint={completionHint}
       busy={busy}
       track={track}
       model={currentModel}
+      providerReady={providerReady}
+      mcpSummary={mcpSummary}
     />
   );
 }

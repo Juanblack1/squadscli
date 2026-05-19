@@ -1,5 +1,8 @@
 const storageKeys = ["squadscli-desktop-session-history", "software-factory-desktop-session-history"];
+const layoutStorageKey = "squadscli-desktop-layout";
 
+const appShell = document.querySelector(".app-shell");
+const contextColumn = document.querySelector(".context-column");
 const workspaceName = document.getElementById("workspace-name");
 const workspacePath = document.getElementById("workspace-path");
 const readyCount = document.getElementById("ready-count");
@@ -35,12 +38,63 @@ const inspectorMemory = document.getElementById("inspector-memory");
 const currentRoute = document.getElementById("current-route");
 const dryRunCard = document.getElementById("dry-run-card");
 const routeButtons = Array.from(document.querySelectorAll(".route-card"));
+const focusChatButton = document.getElementById("focus-chat");
+const toggleLeftPanelButton = document.getElementById("toggle-left-panel");
+const toggleRightPanelButton = document.getElementById("toggle-right-panel");
+const providerButton = document.getElementById("provider-button");
+const modelButton = document.getElementById("model-button");
+const effortButton = document.getElementById("effort-button");
+const settingsButton = document.getElementById("settings-button");
+const modalBackdrop = document.getElementById("modal-backdrop");
+const providerModal = document.getElementById("provider-modal");
+const modelModal = document.getElementById("model-modal");
+const providerSearch = document.getElementById("provider-search");
+const modelSearch = document.getElementById("model-search");
+const providerList = document.getElementById("provider-list");
+const modelList = document.getElementById("model-list");
+const connectProviderFromModels = document.getElementById("connect-provider-from-models");
 
 let snapshot = null;
 let currentView = "home";
 let sessionHistory = loadSessionHistory();
 let isRunning = false;
+let layoutState = loadLayoutState();
 const desktopApi = window.softwareFactoryDesktop;
+
+function loadLayoutState() {
+  try {
+    const value = JSON.parse(localStorage.getItem(layoutStorageKey) || "{}");
+    return {
+      leftCollapsed: Boolean(value.leftCollapsed),
+      rightCollapsed: Boolean(value.rightCollapsed),
+      focus: Boolean(value.focus),
+    };
+  } catch {
+    return { leftCollapsed: false, rightCollapsed: false, focus: false };
+  }
+}
+
+function persistLayoutState() {
+  localStorage.setItem(layoutStorageKey, JSON.stringify(layoutState));
+}
+
+function applyLayoutState() {
+  appShell.classList.toggle("left-collapsed", layoutState.leftCollapsed && !layoutState.focus);
+  appShell.classList.toggle("right-collapsed", layoutState.rightCollapsed && !layoutState.focus);
+  appShell.classList.toggle("focus-chat", layoutState.focus);
+  toggleLeftPanelButton.classList.toggle("active", layoutState.leftCollapsed && !layoutState.focus);
+  toggleRightPanelButton.classList.toggle("active", layoutState.rightCollapsed && !layoutState.focus);
+  focusChatButton.classList.toggle("active", layoutState.focus);
+  toggleLeftPanelButton.textContent = layoutState.leftCollapsed && !layoutState.focus ? "Show left" : "Left";
+  toggleRightPanelButton.textContent = layoutState.rightCollapsed && !layoutState.focus ? "Show right" : "Right";
+  focusChatButton.textContent = layoutState.focus ? "Exit focus" : "Focus";
+}
+
+function updateLayoutState(updater) {
+  layoutState = updater(layoutState);
+  persistLayoutState();
+  applyLayoutState();
+}
 
 function loadSessionHistory() {
   for (const key of storageKeys) {
@@ -81,7 +135,8 @@ function appendFeed(kind, title, body) {
   const article = createElement("article", `feed-card ${kind}`);
   article.appendChild(createElement("h3", "", title));
   appendFeedBody(article, body);
-  feed.prepend(article);
+  feed.appendChild(article);
+  article.scrollIntoView({ block: "end" });
 }
 
 function appendFeedBody(article, body) {
@@ -124,7 +179,7 @@ function summarizeFeedObject(body) {
 
 function setStatus(label, kind) {
   statusBadge.textContent = label;
-  statusBadge.className = `meta-chip ${kind}`;
+  statusBadge.className = `status-dot ${kind}`;
   updateComposerChrome();
 }
 
@@ -166,6 +221,30 @@ function getComposerState() {
   };
 }
 
+function getProviderMeta(providerName) {
+  return snapshot?.providers.find((provider) => provider.provider === providerName) || null;
+}
+
+function getModelBlock(providerName) {
+  return snapshot?.models.find((provider) => provider.provider === providerName) || snapshot?.models[0] || null;
+}
+
+function setChipValue(button, value) {
+  const strong = button?.querySelector("strong");
+  if (strong) strong.textContent = value;
+}
+
+function updateQuickConfig() {
+  const provider = providerSelect.value || snapshot?.defaultProvider || "auto";
+  const providerMeta = getProviderMeta(provider);
+  setChipValue(providerButton, provider);
+  setChipValue(modelButton, modelSelect.value || "auto");
+  setChipValue(effortButton, effortSelect.value || snapshot?.defaultEffort || "balanced");
+  providerButton?.classList.toggle("not-ready", Boolean(providerMeta && !providerMeta.ready));
+  providerButton?.classList.toggle("ready", Boolean(providerMeta?.ready));
+  modelButton?.classList.toggle("auto", !modelSelect.value);
+}
+
 function stageLabel(stage) {
   if (stage === "full-run") return "Build";
   if (stage === "prd") return "Plan";
@@ -203,6 +282,7 @@ function updateComposerChrome() {
     : dryRunInput.checked
       ? "Validar preview"
       : `Rodar ${stageLabel(stageSelect.value)}`;
+  updateQuickConfig();
 }
 
 function setStage(stage) {
@@ -253,12 +333,174 @@ function createInspectorCard(title, subtitle, meta, action) {
   return card;
 }
 
+function createMetaPair(label, value) {
+  const item = createElement("div", "modal-meta-item");
+  item.appendChild(createElement("span", "", label));
+  item.appendChild(createElement("strong", "", value || "-"));
+  return item;
+}
+
+function providerStatusLabel(provider) {
+  return provider.ready ? "ready" : "needs setup";
+}
+
+function closeModal() {
+  modalBackdrop.hidden = true;
+  providerModal.hidden = true;
+  modelModal.hidden = true;
+}
+
+function openModal(kind) {
+  if (!snapshot) return;
+  modalBackdrop.hidden = false;
+  providerModal.hidden = kind !== "provider";
+  modelModal.hidden = kind !== "model";
+
+  if (kind === "provider") {
+    renderProviderModal();
+    providerSearch.focus();
+  } else {
+    renderModelModal();
+    modelSearch.focus();
+  }
+}
+
+function renderProviderModal() {
+  if (!snapshot) return;
+  providerList.innerHTML = "";
+  const query = providerSearch.value.trim().toLowerCase();
+  const providers = snapshot.providers.filter((provider) => {
+    const text = [provider.provider, provider.description, provider.kind, provider.commandBinary, provider.activeModel]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return !query || text.includes(query);
+  });
+
+  if (!providers.length) {
+    providerList.appendChild(createElement("div", "stream-empty", "Nenhum provider encontrado."));
+    return;
+  }
+
+  providers.forEach((provider) => {
+    const row = createElement("button", `modal-row provider-row${provider.provider === providerSelect.value ? " active" : ""}`);
+    row.type = "button";
+    const head = createElement("div", "modal-row-head");
+    head.appendChild(createElement("strong", "", provider.provider));
+    head.appendChild(createElement("span", `status-pill ${provider.ready ? "ready" : "warn"}`, providerStatusLabel(provider)));
+    row.appendChild(head);
+    row.appendChild(createElement("p", "modal-row-copy", provider.description || "Provider configurado no registry local."));
+    const meta = createElement("div", "modal-meta-grid");
+    meta.appendChild(createMetaPair("modelo ativo", provider.activeModel || "provider-default"));
+    meta.appendChild(createMetaPair("tipo", provider.kind));
+    meta.appendChild(createMetaPair("binario", provider.commandBinary || "n/a"));
+    meta.appendChild(createMetaPair("status", provider.ready ? "pronto para rodar" : "configure credenciais/binario"));
+    row.appendChild(meta);
+    row.addEventListener("click", () => selectProvider(provider.provider, { close: true }));
+    providerList.appendChild(row);
+  });
+}
+
+function modelValuesFor(block) {
+  const values = [{ value: "", label: "auto", tone: "Provider default" }];
+  const seen = new Set([""]);
+  [block?.activeModel, ...(block?.suggestedModels || [])].filter(Boolean).forEach((model) => {
+    if (seen.has(model)) return;
+    seen.add(model);
+    values.push({ value: model, label: model, tone: model === block.activeModel ? "Modelo ativo" : "Modelo sugerido" });
+  });
+  return values;
+}
+
+function renderModelModal() {
+  if (!snapshot) return;
+  modelList.innerHTML = "";
+  const query = modelSearch.value.trim().toLowerCase();
+  let rendered = 0;
+
+  snapshot.models.forEach((block) => {
+    const providerMeta = getProviderMeta(block.provider);
+    const group = createElement("section", `model-group${block.provider === providerSelect.value ? " active" : ""}`);
+    const header = createElement("div", "model-group-header");
+    header.appendChild(createElement("strong", "", block.provider));
+    header.appendChild(createElement("span", `status-pill ${providerMeta?.ready ? "ready" : "warn"}`, providerMeta?.ready ? "ready" : "needs setup"));
+    group.appendChild(header);
+
+    const rows = modelValuesFor(block).filter((item) => {
+      const text = [item.label, item.tone, block.provider, block.kind, block.notes]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return !query || text.includes(query);
+    });
+
+    rows.forEach((item) => {
+      const active = block.provider === providerSelect.value && item.value === modelSelect.value;
+      const row = createElement("button", `modal-row model-row${active ? " active" : ""}`);
+      row.type = "button";
+      const head = createElement("div", "modal-row-head");
+      head.appendChild(createElement("strong", "", item.label));
+      head.appendChild(createElement("span", "status-pill neutral", item.tone));
+      row.appendChild(head);
+      row.appendChild(createElement("p", "modal-row-copy", item.value ? `${block.provider} · ${block.kind}` : `Usar o modelo padrao de ${block.provider}`));
+      row.appendChild(createElement("small", "modal-note", block.notes || "Modelo disponível para esta execução."));
+      row.addEventListener("click", () => selectModel(item.value, block.provider, { close: true }));
+      group.appendChild(row);
+      rendered += 1;
+    });
+
+    if (rows.length || !query) modelList.appendChild(group);
+  });
+
+  if (!rendered) {
+    modelList.appendChild(createElement("div", "stream-empty", "Nenhum modelo encontrado."));
+  }
+}
+
+function selectProvider(providerName, options = {}) {
+  if (!Array.from(providerSelect.options).some((option) => option.value === providerName)) return;
+  providerSelect.value = providerName;
+  renderModels("");
+  updateComposerChrome();
+  renderInspector();
+  if (!options.silent) appendFeed("system", "Provider selecionado", providerName);
+  void persistComposerState();
+  renderProviderModal();
+  renderModelModal();
+  if (options.close) closeModal();
+}
+
+function selectModel(modelName, providerName, options = {}) {
+  if (providerName && providerSelect.value !== providerName) {
+    providerSelect.value = providerName;
+  }
+  renderModels(modelName);
+  if (Array.from(modelSelect.options).some((option) => option.value === modelName)) {
+    modelSelect.value = modelName;
+  }
+  updateComposerChrome();
+  if (!options.silent) appendFeed("system", "Modelo selecionado", modelName || `auto (${providerSelect.value})`);
+  void persistComposerState();
+  renderProviderModal();
+  renderModelModal();
+  if (options.close) closeModal();
+}
+
+function cycleEffort() {
+  const values = Array.from(effortSelect.options).map((option) => option.value);
+  const currentIndex = Math.max(0, values.indexOf(effortSelect.value));
+  effortSelect.value = values[(currentIndex + 1) % values.length] || effortSelect.value;
+  updateComposerChrome();
+  appendFeed("system", "Esforço selecionado", effortSelect.value);
+  void persistComposerState();
+}
+
 function setComposerFromRun(run) {
   if (run.squad && Array.from(squadSelect.options).some((option) => option.value === run.squad)) {
     squadSelect.value = run.squad;
   }
   providerSelect.value = run.provider || snapshot.defaultProvider;
-  renderModels();
+  renderModels(run.model || "");
   modelSelect.value = run.model || "";
   stageSelect.value = run.stage || "full-run";
   effortSelect.value = run.effort || snapshot.defaultEffort;
@@ -304,9 +546,7 @@ function renderInspector() {
         provider.ready ? "ready" : "not ready",
         provider.activeModel || provider.kind,
         () => {
-          providerSelect.value = provider.provider;
-          renderModels();
-          appendFeed("system", "Provider selecionado", provider.provider);
+          selectProvider(provider.provider);
         },
       ),
     );
@@ -372,9 +612,7 @@ function renderHomeView() {
           provider.description,
           provider.activeModel || provider.kind,
           () => {
-            providerSelect.value = provider.provider;
-            renderModels();
-            appendFeed("system", "Provider selecionado", provider.provider);
+            selectProvider(provider.provider);
           },
         ),
       );
@@ -424,9 +662,7 @@ function renderProvidersView() {
         provider.description,
         `${status} · ${provider.kind}\n${provider.activeModel || "provider-default"}`,
         () => {
-          providerSelect.value = provider.provider;
-          renderModels();
-          appendFeed("system", "Provider selecionado", provider.provider);
+          selectProvider(provider.provider);
         },
       ),
     );
@@ -549,6 +785,7 @@ function renderView() {
   navButtons.forEach((button) => {
     button.classList.toggle("active", button.dataset.view === currentView);
   });
+  contextColumn.classList.toggle("detail-mode", currentView !== "home");
 }
 
 function renderProviders() {
@@ -578,9 +815,9 @@ function renderSquads() {
   }
 }
 
-function renderModels() {
+function renderModels(preferredModel = modelSelect.value || snapshot?.session?.model || "") {
   modelSelect.innerHTML = "";
-  const providerBlock = snapshot.models.find((provider) => provider.provider === providerSelect.value) || snapshot.models[0];
+  const providerBlock = getModelBlock(providerSelect.value);
   const auto = createElement("option", "", "auto");
   auto.value = "";
   modelSelect.appendChild(auto);
@@ -590,9 +827,9 @@ function renderModels() {
     option.value = model;
     modelSelect.appendChild(option);
   });
-  const savedModel = snapshot.session?.model || "";
-  modelSelect.value = Array.from(modelSelect.options).some((option) => option.value === savedModel) ? savedModel : "";
+  modelSelect.value = Array.from(modelSelect.options).some((option) => option.value === preferredModel) ? preferredModel : "";
   updateComposerChrome();
+  if (!modelModal.hidden) renderModelModal();
 }
 
 function applySnapshot(nextSnapshot) {
@@ -606,7 +843,7 @@ function applySnapshot(nextSnapshot) {
   effortSelect.value = nextSnapshot.session?.effort || nextSnapshot.defaultEffort;
   renderSquads();
   renderProviders();
-  renderModels();
+  renderModels(nextSnapshot.session?.model || "");
   stageSelect.value = nextSnapshot.session?.stage || "full-run";
   workflowInput.value = nextSnapshot.session?.workflowName || "";
   skillsInput.value = Array.isArray(nextSnapshot.session?.focusSkills) ? nextSnapshot.session.focusSkills.join(", ") : "";
@@ -639,6 +876,18 @@ navButtons.forEach((button) => {
   });
 });
 
+toggleLeftPanelButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: false, leftCollapsed: !current.leftCollapsed }));
+});
+
+toggleRightPanelButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: false, rightCollapsed: !current.rightCollapsed }));
+});
+
+focusChatButton.addEventListener("click", () => {
+  updateLayoutState((current) => ({ ...current, focus: !current.focus }));
+});
+
 routeButtons.forEach((button) => {
   button.addEventListener("click", () => setStage(button.dataset.stage));
 });
@@ -648,7 +897,24 @@ clearFeedButton.addEventListener("click", () => {
   appendFeed("system", "Thread limpa", "A sessao e o workspace foram preservados.");
 });
 
-providerSelect.addEventListener("change", () => { renderModels(); void persistComposerState(); renderInspector(); updateComposerChrome(); });
+providerButton.addEventListener("click", () => openModal("provider"));
+modelButton.addEventListener("click", () => openModal("model"));
+settingsButton.addEventListener("click", () => openModal("provider"));
+effortButton.addEventListener("click", cycleEffort);
+connectProviderFromModels.addEventListener("click", () => openModal("provider"));
+providerSearch.addEventListener("input", renderProviderModal);
+modelSearch.addEventListener("input", renderModelModal);
+modalBackdrop.addEventListener("click", (event) => {
+  if (event.target === modalBackdrop) closeModal();
+});
+document.querySelectorAll("[data-close-modal]").forEach((button) => {
+  button.addEventListener("click", closeModal);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !modalBackdrop.hidden) closeModal();
+});
+
+providerSelect.addEventListener("change", () => { renderModels(""); void persistComposerState(); renderInspector(); updateComposerChrome(); });
 squadSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
 modelSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
 stageSelect.addEventListener("change", () => { void persistComposerState(); updateComposerChrome(); });
@@ -766,5 +1032,6 @@ if (!desktopApi) {
   throw new Error("softwareFactoryDesktop bridge unavailable");
 }
 
+applyLayoutState();
 appendFeed("system", "SquadsCli Desktop", "Carregando workspace e preparando a shell visual de execução.");
 await refreshSnapshot(() => desktopApi.getBootstrap());
