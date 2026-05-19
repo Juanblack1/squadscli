@@ -1,8 +1,8 @@
 {
   "name": "@juanblack1/squadscli",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Orquestrador CLI do SquadsCli com runtime de squads, server HTTP, MCP, cockpit desktop e workflow universal para software e video.",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "type": "module",
   "bin": {
     "squadscli": "dist/src/index.js"
@@ -50,7 +50,6 @@
     "video-editing"
   ],
   "author": "Juanblack1",
-  "license": "UNLICENSED",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Juanblack1/squadscli.git"
@@ -63,7 +62,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "dependencies": {
-    "@google/genai": "^1.51.0",
+    "@google/genai": "^2.4.0",
     "dotenv": "^17.3.1",
     "googleapis": "^171.4.0",
     "ink": "^7.0.1",
@@ -73,9 +72,8 @@
     "zod": "^4.4.2"
   },
   "devDependencies": {
-    "@types/node": "^24.6.0",
+    "@types/node": "^25.9.1",
     "@types/react": "^19.2.14",
-    "electron": "^41.5.0",
     "electron-builder": "^26.8.1",
     "tsx": "^4.21.0",
     "typescript": "^6.0.3",
@@ -83,5 +81,8 @@
   },
   "engines": {
     "node": ">=20.10.0"
+  },
+  "optionalDependencies": {
+    "electron": "^42.2.0"
   }
 }

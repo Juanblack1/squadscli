@@ -3,6 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 
@@ -31,6 +32,8 @@ import { parseSkillSelection } from "./console-utils.js";
 import { listProviderNames } from "./provider-registry.js";
 import type { RunMode, RunStage } from "./types.js";
 import { SUPPORTED_VIDEO_EDITORS } from "./video-utils.js";
+
+const require = createRequire(import.meta.url);
 
 function printHelp() {
   console.log(`squadscli
@@ -98,24 +101,22 @@ async function spawnNodeEntrypoint(relativePath: string) {
 
 async function spawnDesktopEntrypoint(workspaceDir?: string) {
   const root = resolvePackageRoot();
-  const electronBinary = process.platform === "win32"
-    ? path.join(root, "node_modules", "electron", "dist", "electron.exe")
-    : path.join(root, "node_modules", "electron", "dist", "electron");
+  const electronCli = require.resolve("electron/cli.js", { paths: [root] });
   const entrypoint = path.join(root, "apps", "desktop", "main.mjs");
 
   try {
-    await fs.access(electronBinary);
+    await fs.access(electronCli);
     await fs.access(entrypoint);
   } catch {
-    throw new Error("Desktop launcher nao encontrado. Instale as dependencias do desktop e rode o pacote completo.");
+    throw new Error("Desktop launcher nao encontrado. Instale as dependencias opcionais do pacote e rode novamente.");
   }
 
-  const args = [entrypoint];
+  const args = [electronCli, entrypoint];
   if (workspaceDir) {
-    args.push("--workspace", workspaceDir);
+    args.push(`--workspace=${workspaceDir}`);
   }
 
-  const child = spawn(electronBinary, args, {
+  const child = spawn(process.execPath, args, {
     cwd: root,
     stdio: "inherit",
     env: process.env,
