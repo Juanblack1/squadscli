@@ -68,17 +68,28 @@
         <section class="composer-panel">
           <div class="route-summary" id="current-route">Carregando rota atual...</div>
 
+          <section class="ai-config-panel" aria-label="Configuração de IA">
+            <div class="ai-config-head">
+              <div>
+                <p class="eyebrow dim">AI connection</p>
+                <h2>Provider e modelo da próxima execução</h2>
+              </div>
+              <div class="ai-config-actions">
+                <button id="provider-button" class="config-action primary" type="button"><span>Connect provider</span><strong>⌘P</strong></button>
+                <button id="model-button" class="config-action" type="button"><span>Browse models</span><strong>⌘O</strong></button>
+              </div>
+            </div>
+            <div class="ai-control-grid">
+              <label class="control-tile featured"><span>Provider</span><select id="provider-select"></select><small id="provider-readiness">Aguardando provider</small></label>
+              <label class="control-tile featured"><span>Modelo IA</span><select id="model-select"></select><small id="model-readiness">auto usa o padrão do provider</small></label>
+              <label class="control-tile"><span>Effort</span><select id="effort-select"><option value="lite">lite</option><option value="balanced">balanced</option><option value="deep">deep</option></select><small>Profundidade de raciocínio</small></label>
+            </div>
+          </section>
+
           <label class="composer-brief">
-            <span class="brief-label-row"><span>Mensagem</span><small id="brief-meter">0 caracteres</small></span>
+            <span class="brief-label-row"><span>Prompt</span><small id="brief-meter">0 caracteres</small></span>
             <textarea id="brief-input" placeholder="Peça ao squad para construir, revisar, planejar ou corrigir..."></textarea>
           </label>
-
-          <div class="quick-config-bar" aria-label="Configuração rápida">
-            <button id="provider-button" class="config-chip" type="button"><span>Provider</span><strong>auto</strong></button>
-            <button id="model-button" class="config-chip" type="button"><span>Modelo</span><strong>auto</strong></button>
-            <button id="effort-button" class="config-chip" type="button"><span>Esforço</span><strong>balanced</strong></button>
-            <button id="settings-button" class="config-chip secondary" type="button"><span>Config</span><strong>abrir</strong></button>
-          </div>
 
           <div class="composer-toolbar">
             <div class="route-deck" aria-label="Presets de execução">
@@ -92,12 +103,9 @@
             <button id="run-button" class="primary">Rodar agora</button>
           </div>
 
-          <details class="settings-drawer">
-            <summary>Configuração</summary>
-            <div class="composer-grid compact-grid">
+          <section class="run-config-panel" aria-label="Configuração da rodada">
+            <div class="run-config-grid">
               <label><span>Squad</span><select id="squad-select"></select></label>
-              <label><span>Provider</span><select id="provider-select"></select></label>
-              <label><span>Model</span><select id="model-select"></select></label>
               <label>
                 <span>Stage</span>
                 <select id="stage-select">
@@ -109,26 +117,18 @@
                   <option value="autonomy">autonomy</option>
                 </select>
               </label>
-              <label>
-                <span>Effort</span>
-                <select id="effort-select">
-                  <option value="lite">lite</option>
-                  <option value="balanced">balanced</option>
-                  <option value="deep">deep</option>
-                </select>
-              </label>
-            </div>
-            <div class="composer-grid single-row">
               <label><span>Workflow</span><input id="workflow-input" type="text" placeholder="auto ou nome do fluxo" /></label>
-              <label><span>Skills focadas</span><input id="skills-input" type="text" placeholder="api-design,code-review" /></label>
+              <label><span>Skills</span><input id="skills-input" type="text" placeholder="api-design,code-review" /></label>
             </div>
-          </details>
+          </section>
 
           <div class="composer-actions">
             <label class="checkbox-row execution-toggle" id="dry-run-card">
               <input id="dry-run-input" type="checkbox" />
               <span><strong>Dry-run</strong><small>preview sem gravar artifacts</small></span>
             </label>
+            <button id="effort-button" class="ghost tiny" type="button">Alternar effort</button>
+            <button id="settings-button" class="ghost tiny" type="button">Providers</button>
             <button id="clear-feed" class="ghost tiny">Limpar thread</button>
           </div>
         </section>

@@ -103,9 +103,10 @@ O launcher desktop oferece:
 - histórico local de sessões
 - cards clicáveis de providers, workflows e runs
 - composer visual estilo OpenCode para rodar o motor do software-factory
-- chips rápidos para trocar `Provider`, `Modelo`, `Effort` e configuração sem sair do prompt
+- controles visíveis no composer para trocar `Provider`, `Modelo` e `Effort` sem sair do prompt
 - modal de conexão de providers com readiness, modelo ativo, binário e status
 - modal de modelos agrupado por provider, com busca e seleção do modelo de IA da próxima execução
+- view `Providers` com conector, status do runtime e modelos disponíveis por provider
 - interface moderna estilo app desktop
 - workspace persistido entre aberturas
 - execução mais segura com validação de IPC e navegação bloqueada

@@ -45,6 +45,8 @@ const providerButton = document.getElementById("provider-button");
 const modelButton = document.getElementById("model-button");
 const effortButton = document.getElementById("effort-button");
 const settingsButton = document.getElementById("settings-button");
+const providerReadiness = document.getElementById("provider-readiness");
+const modelReadiness = document.getElementById("model-readiness");
 const modalBackdrop = document.getElementById("modal-backdrop");
 const providerModal = document.getElementById("provider-modal");
 const modelModal = document.getElementById("model-modal");
@@ -229,17 +231,18 @@ function getModelBlock(providerName) {
   return snapshot?.models.find((provider) => provider.provider === providerName) || snapshot?.models[0] || null;
 }
 
-function setChipValue(button, value) {
-  const strong = button?.querySelector("strong");
-  if (strong) strong.textContent = value;
-}
-
 function updateQuickConfig() {
   const provider = providerSelect.value || snapshot?.defaultProvider || "auto";
   const providerMeta = getProviderMeta(provider);
-  setChipValue(providerButton, provider);
-  setChipValue(modelButton, modelSelect.value || "auto");
-  setChipValue(effortButton, effortSelect.value || snapshot?.defaultEffort || "balanced");
+  const modelBlock = getModelBlock(provider);
+  const model = modelSelect.value || "auto";
+  providerReadiness.textContent = providerMeta
+    ? `${providerMeta.ready ? "Conectado" : "Precisa configurar"} · ${providerMeta.commandBinary || providerMeta.kind || "runtime"}`
+    : "Provider ainda nao carregado";
+  modelReadiness.textContent = model === "auto"
+    ? `auto usa ${modelBlock?.activeModel || "o padrão do provider"}`
+    : `${provider} vai executar com ${model}`;
+  effortButton.textContent = `Effort: ${effortSelect.value || snapshot?.defaultEffort || "balanced"}`;
   providerButton?.classList.toggle("not-ready", Boolean(providerMeta && !providerMeta.ready));
   providerButton?.classList.toggle("ready", Boolean(providerMeta?.ready));
   modelButton?.classList.toggle("auto", !modelSelect.value);
@@ -333,6 +336,13 @@ function createInspectorCard(title, subtitle, meta, action) {
   return card;
 }
 
+function createActionButton(label, className, action) {
+  const button = createElement("button", className, label);
+  button.type = "button";
+  if (action) button.addEventListener("click", action);
+  return button;
+}
+
 function createMetaPair(label, value) {
   const item = createElement("div", "modal-meta-item");
   item.appendChild(createElement("span", "", label));
@@ -407,7 +417,7 @@ function modelValuesFor(block) {
   [block?.activeModel, ...(block?.suggestedModels || [])].filter(Boolean).forEach((model) => {
     if (seen.has(model)) return;
     seen.add(model);
-    values.push({ value: model, label: model, tone: model === block.activeModel ? "Modelo ativo" : "Modelo sugerido" });
+    values.push({ value: model, label: model, tone: model === block?.activeModel ? "Modelo ativo" : "Modelo sugerido" });
   });
   return values;
 }
@@ -467,6 +477,7 @@ function selectProvider(providerName, options = {}) {
   void persistComposerState();
   renderProviderModal();
   renderModelModal();
+  if (currentView === "providers") renderView();
   if (options.close) closeModal();
 }
 
@@ -483,6 +494,7 @@ function selectModel(modelName, providerName, options = {}) {
   void persistComposerState();
   renderProviderModal();
   renderModelModal();
+  if (currentView === "providers") renderView();
   if (options.close) closeModal();
 }
 
@@ -653,21 +665,68 @@ function renderHomeView() {
 }
 
 function renderProvidersView() {
-  const grid = createElement("div", "stream-grid two");
+  const wrapper = createElement("div", "provider-config-screen");
+  const currentProvider = getProviderMeta(providerSelect.value);
+  const currentModelBlock = getModelBlock(providerSelect.value);
+
+  const hero = createElement("section", "provider-hero");
+  const copy = createElement("div", "provider-hero-copy");
+  copy.appendChild(createElement("p", "mini-label", "AI configuration"));
+  copy.appendChild(createElement("h3", "", "Conector de provider e seletor de modelos"));
+  copy.appendChild(createElement("p", "block-copy", "Tudo que decide qual IA roda a próxima execução fica aqui: provider conectado, modelo ativo, binário detectado e override por execução."));
+  hero.appendChild(copy);
+  const heroActions = createElement("div", "provider-hero-actions");
+  heroActions.appendChild(createActionButton("Connect provider", "config-action primary", () => openModal("provider")));
+  heroActions.appendChild(createActionButton("Browse models", "config-action", () => openModal("model")));
+  hero.appendChild(heroActions);
+  wrapper.appendChild(hero);
+
+  const statusGrid = createElement("div", "provider-status-grid");
+  statusGrid.appendChild(createMetaPair("provider atual", providerSelect.value || "auto"));
+  statusGrid.appendChild(createMetaPair("status", currentProvider?.ready ? "conectado" : "precisa configurar"));
+  statusGrid.appendChild(createMetaPair("modelo selecionado", modelSelect.value || currentModelBlock?.activeModel || "auto"));
+  statusGrid.appendChild(createMetaPair("binario", currentProvider?.commandBinary || currentProvider?.kind || "n/a"));
+  wrapper.appendChild(statusGrid);
+
+  const grid = createElement("div", "provider-connect-grid");
   snapshot.providers.forEach((provider) => {
-    const status = provider.ready ? "ready" : "not ready";
-    grid.appendChild(
-      createStreamCard(
-        provider.provider,
-        provider.description,
-        `${status} · ${provider.kind}\n${provider.activeModel || "provider-default"}`,
-        () => {
-          selectProvider(provider.provider);
-        },
-      ),
-    );
+    const card = createElement("section", `provider-connect-card${provider.provider === providerSelect.value ? " active" : ""}${provider.ready ? " ready" : " warn"}`);
+    const header = createElement("div", "provider-card-head");
+    header.appendChild(createElement("strong", "", provider.provider));
+    header.appendChild(createElement("span", `status-pill ${provider.ready ? "ready" : "warn"}`, providerStatusLabel(provider)));
+    card.appendChild(header);
+    card.appendChild(createElement("p", "provider-copy", provider.description || "Provider disponível no registry local."));
+    const meta = createElement("div", "provider-card-meta");
+    meta.appendChild(createMetaPair("modelo ativo", provider.activeModel || "provider-default"));
+    meta.appendChild(createMetaPair("tipo", provider.kind));
+    meta.appendChild(createMetaPair("binario", provider.commandBinary || "n/a"));
+    card.appendChild(meta);
+    const actions = createElement("div", "provider-card-actions");
+    actions.appendChild(createActionButton(provider.provider === providerSelect.value ? "Selecionado" : "Usar provider", "ghost tiny", () => selectProvider(provider.provider)));
+    actions.appendChild(createActionButton("Modelos", "ghost tiny", () => { selectProvider(provider.provider, { silent: true }); openModal("model"); }));
+    card.appendChild(actions);
+    grid.appendChild(card);
   });
-  return grid;
+  wrapper.appendChild(grid);
+
+  const models = createElement("section", "model-config-block");
+  const modelHeader = createElement("div", "section-inline");
+  modelHeader.appendChild(createElement("h3", "", `Modelos de ${providerSelect.value || "provider"}`));
+  modelHeader.appendChild(createActionButton("Abrir seletor", "ghost tiny", () => openModal("model")));
+  models.appendChild(modelHeader);
+  const modelGrid = createElement("div", "model-option-grid");
+  modelValuesFor(currentModelBlock).forEach((item) => {
+    const active = item.value === modelSelect.value;
+    const row = createElement("button", `model-option${active ? " active" : ""}`);
+    row.type = "button";
+    row.appendChild(createElement("strong", "", item.label));
+    row.appendChild(createElement("span", "", item.tone));
+    row.addEventListener("click", () => selectModel(item.value, providerSelect.value));
+    modelGrid.appendChild(row);
+  });
+  models.appendChild(modelGrid);
+  wrapper.appendChild(models);
+  return wrapper;
 }
 
 function renderWorkflowsView() {
@@ -899,7 +958,7 @@ clearFeedButton.addEventListener("click", () => {
 
 providerButton.addEventListener("click", () => openModal("provider"));
 modelButton.addEventListener("click", () => openModal("model"));
-settingsButton.addEventListener("click", () => openModal("provider"));
+settingsButton.addEventListener("click", () => { currentView = "providers"; renderView(); openModal("provider"); });
 effortButton.addEventListener("click", cycleEffort);
 connectProviderFromModels.addEventListener("click", () => openModal("provider"));
 providerSearch.addEventListener("input", renderProviderModal);
