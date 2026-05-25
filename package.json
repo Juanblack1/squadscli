@@ -65,7 +65,7 @@
     "@google/genai": "^2.4.0",
     "dotenv": "^17.3.1",
     "googleapis": "^171.4.0",
-    "ink": "^7.0.1",
+    "ink": "^7.0.4",
     "ink-text-input": "^6.0.0",
     "openai": "^6.35.0",
     "react": "^19.2.5",
