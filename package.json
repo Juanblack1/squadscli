@@ -83,6 +83,6 @@
     "node": ">=20.10.0"
   },
   "optionalDependencies": {
-    "electron": "^42.2.0"
+    "electron": "^42.5.1"
   }
 }
